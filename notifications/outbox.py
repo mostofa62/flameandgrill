@@ -99,3 +99,25 @@ def queue_password_reset(recipient, subject, body):
     notification = record_message(recipient, subject, body)
     transaction.on_commit(lambda: hand_over(notification, f"password reset for {recipient}"))
     return notification
+
+
+def queue_otp_code(recipient, code, expires_minutes, name=""):
+    """Send the change-password code the same way: a row first, then a worker that reads it.
+
+    Worth knowing where the digits go: they sit in this row's body until the send succeeds, the
+    same as a reset link does. Console email mode is what makes them readable while debugging.
+    """
+    context = {
+        "site_name": SiteSetting.get_solo().site_name,
+        "recipient": recipient,
+        "name": name,
+        "code": code,
+        "expires_minutes": expires_minutes,
+    }
+    subject = "".join(
+        render_to_string("notifications/otp_code_subject.txt", context).splitlines()
+    ).strip()
+    body = render_to_string("notifications/otp_code.txt", context)
+    notification = record_message(recipient, subject, body)
+    transaction.on_commit(lambda: hand_over(notification, f"password code for {recipient}"))
+    return notification

@@ -28,9 +28,10 @@
       </a>
       {% if user.is_authenticated %}
         <a href="{% url 'foods:my_orders' %}">My orders</a>
+        <a href="{% url 'accounts:profile' %}" class="account-pill">{% firstof user.full_name user.email %}</a>
         <form method="post" action="{% url 'accounts:logout' %}">
           {% csrf_token %}
-          <button type="submit" class="link-button">{% firstof user.full_name user.email %}</button>
+          <button type="submit" class="link-button">Sign out</button>
         </form>
       {% else %}
         <a href="{% url 'accounts:login' %}">Sign in</a>

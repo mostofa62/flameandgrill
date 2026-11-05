@@ -83,6 +83,8 @@ compose file).
 | `/orders/` | signed-in user's orders |
 | `/orders/<reference>/` | single order confirmation |
 | `/accounts/login/`, `/accounts/register/`, `/accounts/logout/` | auth |
+| `/accounts/profile/` | signed-in customer's own details: name, sign-in address, phone |
+| `/accounts/password/change/` | new password + the emailed code (reached from the profile) + its `…/done/` page |
 | `/accounts/password-reset/` | ask for a password link (also how a guest account gets one) |
 | `/accounts/password-reset/<uid>/<token>/` | choose the password, reached from an emailed link |
 | `/admin/` | admin panel |
@@ -92,8 +94,8 @@ compose file).
 Accounts live in their own `users` app, not in `foods`. `AUTH_USER_MODEL` is `users.User`
 (`users/models.py`), an `AbstractBaseUser` whose `USERNAME_FIELD` is `email`, so `full_name`
 and `phone` live on the account itself and there are no usernames and no `Profile` table.
-The app also holds the login/register views, forms and URLs, the auth backend, the group
-definitions, and the two management commands.
+The app also holds the login/register/profile views, forms and URLs, the auth backend, the group
+definitions, the emailed password code, and its management commands.
 
 `users/backends.py` (`EmailOrPhoneBackend`, the only entry in `AUTHENTICATION_BACKENDS`)
 resolves the identifier typed into the sign-in box, so both the admin dashboard and
@@ -129,9 +131,24 @@ storefront box is `StyledAuthenticationForm` in the same file — both worded th
 both show an example phone number from the site's current country (see
 [Phone numbers](#phone-numbers-follow-the-sites-country)).
 
-Every password box on the site — sign-up, storefront sign-in, admin sign-in and the admin's
-password-change page — gets a show/hide eye button from
-`static/js/password-toggle.js`, loaded by `templates/base.html` and by the
+`/accounts/profile/` (`users/views.profile`, `@login_required`) is the customer's own account
+page: `ProfileForm` (`users/forms.py`) edits the same three fields sign-up collected —
+`full_name`, `email`, `phone` — and the phone goes through the site's current rule like every
+other form. Changing the address changes how you sign in, so `ProfileForm.clean_email` refuses
+one that another account already holds (case-insensitive, same fold as `User.save()`) and names
+the account it collides with. The page also lists the order count, join date and last visit, and
+holds the entry point to `/accounts/password/change/`.
+
+The change-password page asks for **an emailed code, never the old password** — see
+[Changing a password by emailed code](#changing-a-password-by-emailed-code). The project's own
+view (`users/views.password_change`) handles it, and the templates are named
+`registration/customer_password_change_*.html` rather than Django's defaults because
+`templates/` is searched before the admin's own copies, and the admin header's "Change password"
+link still uses Django's form with its current-password field.
+
+Every password box on the site — sign-up, storefront sign-in, the change-password page, the
+reset steps, admin sign-in and the admin's password-change page — gets a show/hide eye button
+from `static/js/password-toggle.js`, loaded by `templates/base.html` and by the
 `templates/admin/base_site.html` override. It is progressive enhancement: with JavaScript off
 the fields are ordinary password inputs.
 
@@ -157,6 +174,63 @@ Deliberately *not* a model validator: a manager editing an order after the site 
 currency should still be able to save the number the customer gave. Sign-in is lenient too —
 `comparable_digits()` strips whichever country code is present, so a Bangladeshi number saved
 before the switch still signs in afterwards.
+
+## Changing a password by emailed code
+
+The storefront no longer asks for the old password: typing it proves nothing to whoever can read
+the mailbox, and it shuts out the accounts a guest order leaves behind with no password ever set.
+`/accounts/password/change/` emails a one-time code to the address on the account and checks that
+instead.
+
+`OtpSetting` — a django-solo row edited at **Admin → Users → Password code settings** — is the
+whole feature, and it is read at the moment each rule matters, so a change takes effect without a
+restart:
+
+| Field | Default | What it controls |
+| --- | --- | --- |
+| `enabled` | on | Off leaves the page asking for the new password only: no code field, no asking button, nothing emailed and nothing checked. |
+| `code_length` | 6 | digits in the code |
+| `expires_minutes` | 5 | how long one code is accepted for |
+| `resend_seconds` | 60 | wait between two codes for the same account (`0` means no wait) |
+| `max_verify_attempts` | 5 | wrong entries a code survives before it is burnt |
+| `max_sends_per_day` | 10 | codes one account may be sent in a rolling 24 hours |
+
+The page is two submits. **Email me a code** posts a form of its own
+(`users/otp.send_change_password_code`), which writes an `OtpChallenge` row and hands the message
+to the queue with `notifications.outbox.queue_otp_code()`. The second submit posts the code with
+the new passwords, handled by `StorefrontPasswordChangeForm` — a `SetPasswordForm` with a `code`
+field added, so the validators and the "type it again" match still come from Django. Asking too
+often, or after the day's codes are gone, is answered with a sentence on the page rather than an
+exception.
+
+While a code is live the page counts it down: `static/js/code-countdown.js` ticks the minutes and
+seconds and empties a bar beside them, turns it red inside the last minute and says "That code has
+run out" at zero, and takes the "Ask again in 40s." note away — releasing **Send another code** —
+the moment the interval is through. The server prints the same figures once, in
+`registration/customer_password_change_form.html`, so a browser that runs no script still knows how
+long it has; the script only keeps them honest after the first paint.
+
+Only the salted hash is stored (`code_hash`), so the admin's **Password codes** list shows who
+asked, how many tries are left, and whether a row is live, used or expired — never the digits.
+Issuing a code closes any earlier one for that account, a code works once, a wrong entry spends one
+of the tries, and an out-of-date or burnt row is closed instead of left to be counted again. The
+code is checked only once both new passwords are usable, because a mistyped password should not
+burn a code that cannot be re-sent for a minute.
+
+**Where the digits are visible:** with *Email settings* on Console the whole message is written to
+the worker log (`docker compose -f docker-compose.dev.yml logs worker`), which is how this flow is
+debugged and how the checks read a code back. The code also sits in that `Notification` row's body
+until the send succeeds — the same exposure a reset link has — so blanking or purging sent rows is
+what closes it once real mail is switched on.
+
+**Who can open it:** both pages need permissions on the `users` app, so they are superuser pages.
+The seeded `manager` account carries menu permissions only and gets a 403 there, exactly as it
+does on *Email settings*.
+
+Unchanged by any of this: the admin's Users list (the Customers and Customer managers entries are
+read-only lists), where setting a password on an account stays the plain admin form; the admin
+header's own "Change password" page, which still asks a staff member for their current password;
+and `/accounts/password-reset/`, which keeps sending a token link rather than a code.
 
 ## Groups and the admin lists
 
@@ -227,13 +301,18 @@ In the `users` app (`users/models.py`):
   `phone`, `is_active`, `is_staff`, `date_joined`; replaces the default user and `Profile`
 - `Customer`, `CustomerManager` — proxy models of `User` that only exist to give each group
   its own admin list and its own `view_*` permission
+- `OtpSetting` — single row for the emailed change-password code: `enabled`, `code_length`,
+  `expires_minutes`, `resend_seconds`, `max_verify_attempts`, `max_sends_per_day`
+- `OtpChallenge` — one row per code sent: `user`, `purpose`, `code_hash` (never the digits),
+  `expires_at`, `verify_attempts`, `consumed_at` (set when it is used, burnt, or closed after
+  expiring), `created_at`
 
 In the `notifications` app (`notifications/models.py`):
 
 - `EmailSetting` — single row: `mode` (console or actual SMTP), `from_address`, `host`, `port`,
   `username`, `password`, `use_tls`, `use_ssl`
 - `Notification` — one row per message the site owes: `channel` (email today, SMS later),
-  `order` (empty for a password reset), `recipient`, `subject`, `body` (rendered when the message
+  `order` (empty for a password reset or a change-password code), `recipient`, `subject`, `body` (rendered when the message
   is asked for), `status` (pending / sent /
   failed), `attempts`, `max_attempts`, `last_error`, `next_attempt_at`, `sent_at`. It is both
   the record of what was sent and the plan for what happens if it was not
@@ -315,7 +394,9 @@ password actually changes, so a late retry still sends a link that works.
 A reset link in the ledger is a live login for up to three days, and the row's body is readable by
 anyone with admin access to the panel or to the database — the same kind of exposure as the SMTP
 password below. Purging sent rows, or blanking the body once a message goes out, is what closes it;
-neither is built, because the resend action needs the body to still be there.
+neither is built, because the resend action needs the body to still be there. A change-password
+code has the same problem in a smaller shape: it is readable in the row until it is sent, then only
+useful for `expires_minutes` (5 by default) and only once, because what the site keeps is the hash.
 
 **Admin → *Email settings* decides where that mail goes.** The dropdown has two values:
 
@@ -335,9 +416,9 @@ it, which is the trade the admin-editable design makes.
 
 `EMAIL_BACKEND` is `notifications.backends.SiteEmailBackend`, which reads the row at the moment
 mail leaves. Flipping the switch in the admin changes what the next message does, with no restart.
-Every message reaches it from the worker: order confirmations and password resets both travel as
-`Notification` rows, so the console output lands in one log instead of one in `web` and one in
-`worker`.
+Every message reaches it from the worker: order confirmations, password resets and
+change-password codes all travel as `Notification` rows, so the console output lands in one log
+instead of one in `web` and one in `worker`.
 
 **Nothing is sent until it is written down.** `flame_grill/celery.py` builds the Celery app from
 `CELERY_*` settings, and the queue works off the ledger rather than off a retry counter living
@@ -348,6 +429,11 @@ inside a task:
   commits — a worker starting a second early would send an order a rollback is about to erase
 - the forgotten-password form calls `queue_password_reset()`, the same two steps with no order on
   the row; `record_message()` is where both of them write it down
+- the change-password page goes through `users/otp.py`, which writes the `OtpChallenge` row and
+  then calls `queue_otp_code()` to render `otp_code.txt` / `otp_code_subject.txt` and take the
+  same walk — so with the email mode on Console the digits a customer needs appear in the worker
+  log next to the rest of the message. A send that only succeeds after the wait has run out
+  delivers a code the site no longer accepts, which is the harmless direction for it to fail
 - rendering happens at checkout, so a message that only leaves two hours later still tells the
   customer what they were told then; the row keeps the dishes, the total and the claim link
 - the worker first *claims* the row (`notifications/tasks.py:deliver_notification`): in one
@@ -487,6 +573,10 @@ tables, and `foods.0006_accounts_app` no-ops because there is no `foods_user` to
 - `users.User` is created in `users/migrations/0001_initial.py`, not a later one, for the
   same `admin.LogEntry` reason as above; `foods/migrations/0001_initial.py` therefore
   depends on it.
+- A signed-in customer's own account surface is `/accounts/profile/` and the change-password page
+  it links to — there is no separate settings area, and neither page can touch the staff flags on
+  an account. A code only ever unlocks the account that asked for it, and the digits are checked
+  against the hash of the newest live row for that account.
 - Earlier swaps still live in the history: `foods/migrations/0005_custom_user.py` moved the
   accounts out of Django's default `auth_user` + `foods_profile` onto a custom model
   (hashes, names, phones, staff flags and group memberships included) and dropped the

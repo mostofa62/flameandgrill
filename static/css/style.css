@@ -80,6 +80,19 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
   text-align: center;
 }
+/* Signed-in name, linking to the profile. Same chip shape as the cart; an email address stands in
+   for a name when there is none, so it has to clip rather than push the rest of the row over. */
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 14rem;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .link-button {
   border: 0;
   background: none;
@@ -183,6 +196,46 @@ a:hover { text-decoration: underline; }
 .button-small { padding: 0.4rem 0.8rem; font-size: 0.85rem; }
 .button-block { display: block; width: 100%; margin-top: 0.6rem; }
 .button-link { background: none; border: 0; color: var(--ember-dark); padding: 0.2rem 0; font-weight: 600; }
+.button[disabled], .button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* The code row on the change-password page: status on the left, the asking button on the right. */
+.otp-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  margin-bottom: 1.1rem;
+  font-size: 0.88rem;
+}
+.otp-row .button { margin-left: auto; }
+
+/* The code's countdown, on its own line inside that row: clock on the right, the wait drawn as a
+   bar that empties from right to left and goes red in the last minute. */
+.code-timer { flex: 1 1 100%; }
+.code-timer-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.35rem;
+}
+.code-clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--ember-dark); }
+.code-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(23, 19, 15, 0.12);
+  overflow: hidden;
+}
+.code-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--gold), var(--ember));
+}
+.code-timer-low .code-bar { background: var(--ember); }
+.code-timer-low .code-clock { color: var(--ember); }
+.code-timer-out .code-bar { background: rgba(23, 19, 15, 0.18); }
+.code-timer-out .code-clock { color: var(--text-muted); }
 
 .input {
   width: 100%;

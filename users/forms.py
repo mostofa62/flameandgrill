@@ -10,7 +10,8 @@ from django.template.loader import render_to_string
 
 from notifications.outbox import queue_password_reset
 
-from .models import User
+from .models import OtpSetting, User
+from .otp import check_change_password_code
 from .phones import PhoneRuleMixin, current_rule
 
 TEXT_INPUT = forms.TextInput(attrs={"class": "input"})
@@ -95,6 +96,40 @@ class UserChangeForm(BaseUserChangeForm):
         model = User
 
 
+class ProfileForm(PhoneRuleMixin, forms.ModelForm):
+    """What a customer changes about themselves: name, sign-in address and phone.
+
+    The same three fields sign-up asks for, so nothing new is learned here about what an
+    account is made of.
+    """
+
+    class Meta:
+        model = User
+        fields = ("full_name", "email", "phone")
+        widgets = {
+            "full_name": TEXT_INPUT,
+            "email": forms.EmailInput(attrs={"class": "input", "autocomplete": "email"}),
+            "phone": forms.TextInput(attrs={"class": "input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["email"].help_text = "This is what you sign in with, and where order emails go."
+
+    def clean_email(self):
+        # This address is the login name, so it has to stay free - checked case-insensitively,
+        # because User.save lowercases it and two people typing the same address differently
+        # would otherwise both get in. Saving over yourself is not a clash.
+        email = (self.cleaned_data.get("email") or "").strip().lower()
+        taken = User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).first()
+        if taken is not None:
+            raise ValidationError(
+                f"That address belongs to the account saved as {taken.email}.",
+                code="email_taken",
+            )
+        return email
+
+
 class PasswordResetRequestForm(PasswordResetForm):
     """Django's reset form ignores accounts with no password yet - ours are exactly those.
 
@@ -146,3 +181,50 @@ class SetNewPasswordForm(SetPasswordForm):
         ):
             self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
 
+
+class StorefrontPasswordChangeForm(SetPasswordForm):
+    """The new password, plus the code the email carried whenever the site asks for one.
+
+    Deliberately not ``PasswordChangeForm``: the code is what replaced the old password, so
+    asking for that too would undo the point. ``SetPasswordForm`` still brings the validators
+    and the check that the two new entries match.
+    """
+
+    def __init__(self, user, *args, require_code=True, **kwargs):
+        self.require_code = require_code
+        super().__init__(user, *args, **kwargs)
+        for name, placeholder in (
+            ("new_password1", "Choose a password"),
+            ("new_password2", "Type it again"),
+        ):
+            self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
+        if not require_code:
+            return
+        length = OtpSetting.get_solo().code_length
+        self.fields["code"] = forms.CharField(
+            label="Code from your email",
+            max_length=length,
+            widget=forms.TextInput(
+                attrs={
+                    "class": "input",
+                    "inputmode": "numeric",
+                    "autocomplete": "one-time-code",
+                    "placeholder": f"{length} digits",
+                }
+            ),
+        )
+        self.order_fields(["code", "new_password1", "new_password2"])
+
+    def clean(self):
+        cleaned = super().clean()
+        code = (cleaned.get("code") or "").strip()
+        # A code is only worth checking once the new passwords are usable: they are validated on
+        # the confirmation field, a code works exactly once, and a mistyped password should not
+        # burn either an attempt or the code itself. An empty box is the field's own required
+        # error and costs nothing either.
+        passwords_ok = not (self.has_error("new_password1") or self.has_error("new_password2"))
+        if self.require_code and code and passwords_ok:
+            message = check_change_password_code(self.user, code)
+            if message:
+                self.add_error("code", message)
+        return cleaned

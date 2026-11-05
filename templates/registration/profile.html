@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Your profile · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head order-page-head">
+  <div>
+    <h1>Your profile</h1>
+    <p>The details checkout fills in for you, and the address order emails go to.</p>
+  </div>
+  <a class="button button-ghost" href="{% url 'foods:my_orders' %}">My orders</a>
+</section>
+
+<div class="order-layout">
+  <div class="order-main">
+    <section class="order-card">
+      <h2>Your details</h2>
+      <form method="post" action="{% url 'accounts:profile' %}">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="field-errors">{{ form.non_field_errors }}</div>{% endif %}
+        {% for field in form %}
+          <div class="field">
+            <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+            {% if field.help_text %}<div class="field-help">{{ field.help_text|safe }}</div>{% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="button button-primary">Save changes</button>
+      </form>
+    </section>
+
+    <section class="order-card">
+      <h2>Password</h2>
+      {% if otp.enabled %}
+        <p class="muted">
+          Choosing a new password needs a code we email to {{ user.email }} - the old password is
+          never asked for. This device stays signed in and every other one is asked again.
+        </p>
+      {% else %}
+        <p class="muted">
+          Choosing a new password leaves this device signed in and asks every other one to sign in
+          again.
+        </p>
+      {% endif %}
+      <a class="button button-primary" href="{% url 'accounts:password_change' %}">Change password</a>
+    </section>
+  </div>
+
+  <aside class="order-card">
+    <h2>Account</h2>
+    <dl class="detail-list">
+      <dt>Signs in as</dt>
+      <dd>{{ user.email }}</dd>
+      <dt>Phone</dt>
+      <dd>{{ user.phone|default:"Not given" }}</dd>
+      <dt>Orders placed</dt>
+      <dd>{{ order_count }}</dd>
+      <dt>Member since</dt>
+      <dd>{{ user.date_joined|date:"d M Y" }}</dd>
+      <dt>Last visit</dt>
+      <dd>{{ user.last_login|date:"d M Y, H:i"|default:"Just now" }}</dd>
+    </dl>
+    <p class="summary-note">
+      Cannot remember it? <a href="{% url 'accounts:password_reset' %}">Send a reset link</a> to
+      {{ user.email }} instead.
+    </p>
+  </aside>
+</div>
+{% endblock %}

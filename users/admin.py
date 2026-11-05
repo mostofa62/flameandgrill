@@ -1,9 +1,10 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.db.models import Count
+from solo.admin import SingletonModelAdmin
 
 from .forms import RegisterForm, UserChangeForm
-from .models import Customer, CustomerManager, User
+from .models import Customer, CustomerManager, OtpChallenge, OtpSetting, User
 
 
 @admin.register(User)
@@ -75,3 +76,51 @@ class CustomerAdmin(GroupListAdmin):
 @admin.register(CustomerManager)
 class CustomerManagerAdmin(GroupListAdmin):
     """The staff accounts allowed to edit the menu."""
+
+
+@admin.register(OtpSetting)
+class OtpSettingAdmin(SingletonModelAdmin):
+    """Whether a customer has to show an emailed code, and how strict asking for one is.
+
+    Only the storefront reads this. Setting a password on an account from the Users list stays
+    the plain admin form, and so does a staff member changing their own from the admin header.
+    """
+
+    fieldsets = (
+        ("Switch", {"fields": ("enabled",)}),
+        ("The code", {"fields": ("code_length", "expires_minutes", "max_verify_attempts")}),
+        ("Asking again", {"fields": ("resend_seconds", "max_sends_per_day")}),
+    )
+
+
+@admin.register(OtpChallenge)
+class OtpChallengeAdmin(admin.ModelAdmin):
+    """The trail behind the codes: who asked, how many wrong entries are left, where it stands.
+
+    Read-only on purpose. What is stored is a hash, so nothing here can hand out a working code;
+    with the email mode on Console the digits show up in the worker log instead.
+    """
+
+    list_display = ("user", "purpose", "created_at", "expires_at", "verify_attempts", "code_state", "consumed_at")
+    list_filter = ("purpose",)
+    search_fields = ("user__email",)
+    date_hierarchy = "created_at"
+    readonly_fields = (
+        "user",
+        "purpose",
+        "code_hash",
+        "expires_at",
+        "verify_attempts",
+        "consumed_at",
+        "created_at",
+    )
+
+    @admin.display(description="State", ordering="consumed_at")
+    def code_state(self, obj):
+        return obj.state()
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

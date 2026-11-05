@@ -1,0 +1,11 @@
+{% autoescape off %}Hi {{ name|default:"there" }},
+
+Someone asked to change the password on the {{ site_name }} account {{ recipient }}.
+
+Your code is {{ code }}
+
+It works for {{ expires_minutes }} minute{{ expires_minutes|pluralize }} and can be used once.
+
+If that was not you, ignore this email - nothing changes until a code is entered on the site,
+and you can set a new password yourself from the sign-in page's "Request a new password" link.
+{% endautoescape %}
