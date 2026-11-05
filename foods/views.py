@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Prefetch, Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -10,7 +11,9 @@ from users.models import User
 
 from .cart import Cart
 from .forms import CartAddForm, CheckoutForm
-from .models import Category, Food, Order, OrderItem
+from .invoice import build_invoice_pdf, invoice_filename
+from .models import Category, Food, Order, OrderItem, SiteSetting
+from .pagination import paginate
 
 
 def _categories_with_foods(search=""):
@@ -166,7 +169,48 @@ def order_detail(request, reference):
     return render(request, "foods/order_detail.html", {"order": order})
 
 
+def order_invoice(request, reference):
+    """The same order as a PDF the customer can keep and print whenever they like.
+
+    Reachable with the reference, like the order page itself, so a guest who never signed in still
+    gets the document the confirmation email pointed them at.
+    """
+    order = get_object_or_404(Order.objects.prefetch_related("items__food"), reference=reference)
+    response = HttpResponse(build_invoice_pdf(order), content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{invoice_filename(order)}"'
+    return response
+
+
 @login_required
 def my_orders(request):
-    orders = Order.objects.filter(user=request.user).prefetch_related("items__food")
-    return render(request, "foods/my_orders.html", {"orders": orders})
+    """This account's order history: searchable, newest first, one signed cursor at a time."""
+    search = request.GET.get("q", "").strip()
+    setting = SiteSetting.get_solo()
+    sizes = setting.page_sizes
+    per_page = request.GET.get("per")
+    if per_page not in [str(size) for size in sizes]:
+        per_page = str(setting.default_page_size)
+    per_page = int(per_page)
+
+    orders = Order.objects.filter(user=request.user)
+    if search:
+        orders = orders.filter(
+            Q(reference__icontains=search)
+            | Q(full_name__icontains=search)
+            | Q(phone__icontains=search)
+            | Q(items__food_name__icontains=search)
+        ).distinct()
+    orders = orders.prefetch_related("items__food")
+    page = paginate(request, orders, per_page)
+    return render(
+        request,
+        "foods/my_orders.html",
+        {
+            "orders": page.items,
+            "page": page,
+            "search": search,
+            "sizes": sizes,
+            "per_page": per_page,
+            "total": orders.count(),
+        },
+    )

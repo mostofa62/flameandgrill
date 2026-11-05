@@ -453,8 +453,27 @@ a:hover { text-decoration: underline; }
 .order-ticket-head { border-bottom: 1px solid rgba(23, 19, 15, 0.08); }
 .order-ticket-foot { border-top: 1px solid rgba(23, 19, 15, 0.08); }
 .order-ticket-id { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.9rem; }
+.ticket-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .order-ticket-ref { font-weight: 700; letter-spacing: 0.04em; }
 .order-ticket-date { color: var(--text-muted); font-size: 0.85rem; }
+
+/* The My orders toolbar and the cursor links beneath the list. */
+.orders-toolbar { align-items: flex-end; margin-bottom: 0.75rem; }
+.orders-toolbar .field { margin-bottom: 0; }
+.orders-toolbar .button { align-self: flex-end; }
+.orders-search { flex: 1 1 15rem; min-width: 12rem; }
+.orders-per { flex: 0 0 auto; }
+.orders-per .input { width: auto; }
+.orders-count { margin: 0 0 1rem; color: var(--text-muted); font-size: 0.9rem; }
+.orders-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-top: 1.25rem;
+}
+.pager-window { color: var(--text-muted); font-size: 0.85rem; }
 
 .order-ticket-items { list-style: none; margin: 0; padding: 0.9rem 1.1rem; display: flex; flex-direction: column; gap: 0.7rem; }
 .order-ticket-items li { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 0.85rem; }

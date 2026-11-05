@@ -9,6 +9,35 @@
   <p>Everything ordered from this account, newest first.</p>
 </section>
 
+{# A plain GET form: no cursor is carried over, so searching or resizing the page starts the #}
+{# walk again from the newest order. #}
+<form class="orders-toolbar field-inline" method="get" action="{% url 'foods:my_orders' %}">
+  <label class="field orders-search">
+    <span class="field-label">Search</span>
+    <input class="input" type="search" name="q" value="{{ search }}"
+           placeholder="Reference, name, phone or dish" aria-label="Search your orders">
+  </label>
+  <label class="field orders-per">
+    <span class="field-label">Orders per page</span>
+    <select class="input" name="per" aria-label="Orders per page">
+      {% for size in sizes %}
+        <option value="{{ size }}" {% if size == per_page %}selected{% endif %}>{{ size }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="button button-primary button-small">Apply</button>
+  {% if search %}
+    <a class="button button-ghost button-small" href="{% url 'foods:my_orders' %}?per={{ per_page }}">Show everything</a>
+  {% endif %}
+</form>
+
+{% if total %}
+  <p class="orders-count">
+    {% if search %}{{ total }} order{{ total|pluralize }} matching “{{ search }}”{% else %}{{ total }} order{{ total|pluralize }} on this account{% endif %}
+    · this page shows {{ orders|length }}.
+  </p>
+{% endif %}
+
 {% if orders %}
   <div class="order-list">
     {% for order in orders %}
@@ -51,13 +80,40 @@
               · {{ order.total_quantity }} item{{ order.total_quantity|pluralize }}
             </span>
             <strong class="ticket-total">{{ currency }}{{ order.subtotal|floatformat:2 }}</strong>
-            <a class="button button-ghost button-small" href="{{ order.get_absolute_url }}">View order</a>
+            <div class="ticket-actions">
+              <a class="button button-ghost button-small" href="{% url 'foods:order_invoice' order.reference %}">Invoice</a>
+              <a class="button button-ghost button-small" href="{{ order.get_absolute_url }}">View order</a>
+            </div>
           </footer>
         </article>
       {% endwith %}
     {% endfor %}
   </div>
+
+  {% if page.has_newer or page.has_older %}
+    {# A cursor has no page numbers, so the dates on the window are what say where you are. #}
+    <nav class="orders-pager">
+      {% if page.has_newer %}
+        <a class="button button-ghost button-small" href="{% url 'foods:my_orders' %}?{{ page.newer_query }}">← Newer orders</a>
+      {% endif %}
+      {% with newest=orders.0 oldest=orders|last %}
+        <span class="pager-window">
+          {{ newest.created_at|date:"j M Y, H:i" }} to {{ oldest.created_at|date:"j M Y, H:i" }}
+        </span>
+      {% endwith %}
+      {% if page.has_older %}
+        <a class="button button-ghost button-small" href="{% url 'foods:my_orders' %}?{{ page.older_query }}">Older orders →</a>
+      {% endif %}
+    </nav>
+  {% endif %}
 {% else %}
-  <p class="empty-state">No orders yet. <a href="{% url 'foods:home' %}">Start with the menu</a>.</p>
+  <p class="empty-state">
+    {% if search %}
+      Nothing on this account matches “{{ search }}”.
+      <a href="{% url 'foods:my_orders' %}">See every order</a>
+    {% else %}
+      No orders yet. <a href="{% url 'foods:home' %}">Start with the menu</a>
+    {% endif %}
+  </p>
 {% endif %}
 {% endblock %}

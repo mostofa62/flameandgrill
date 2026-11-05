@@ -11,6 +11,13 @@ class SiteSettingAdmin(SingletonModelAdmin):
     fieldsets = (
         ("Branding", {"fields": ("site_name", "tagline", "opening_hours")}),
         ("Pricing", {"fields": ("currency",)}),
+        (
+            "Order history page",
+            {
+                "fields": ("order_page_sizes", "order_page_default_size"),
+                "description": "The batch sizes the customer can choose on their My orders page.",
+            },
+        ),
     )
 
 

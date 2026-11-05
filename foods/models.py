@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
@@ -12,12 +13,17 @@ from solo.models import SingletonModel
 
 
 class SiteSetting(SingletonModel):
-    """One-row site configuration edited from the admin: name, tagline and currency."""
+    """One-row site configuration edited from the admin: name, tagline, currency and the
+    batch sizes the customer can pick on the My orders page."""
 
     BDT = "BDT"
     AUD = "AUD"
     CURRENCY_SYMBOLS = {BDT: "৳", AUD: "$"}
     CURRENCY_CHOICES = [(BDT, "Bangladeshi taka (৳)"), (AUD, "Australian dollar ($)")]
+
+    # A dropped column is one more import than this file needs, and a customer's history is a
+    # lookup by user - so the only ceiling worth stating is on the page size itself.
+    MAX_PAGE_SIZE = 200
 
     site_name = models.CharField(max_length=120, default="Flame & Grill Smokehouse")
     tagline = models.CharField(
@@ -31,6 +37,17 @@ class SiteSetting(SingletonModel):
         default=BDT,
         help_text="Sets the price symbol and which country's mobile numbers the storefront accepts.",
     )
+    order_page_sizes = models.CharField(
+        max_length=40,
+        default="10, 25, 50",
+        verbose_name="orders per page",
+        help_text="The choices offered on the My orders page, comma-separated: 10, 25, 50.",
+    )
+    order_page_default_size = models.PositiveIntegerField(
+        default=10,
+        verbose_name="default orders per page",
+        help_text="What a fresh My orders page shows. Has to be one of the choices above.",
+    )
 
     class Meta:
         verbose_name = "site setting"
@@ -42,6 +59,44 @@ class SiteSetting(SingletonModel):
     @property
     def currency_symbol(self):
         return self.CURRENCY_SYMBOLS.get(self.currency, self.CURRENCY_SYMBOLS[self.BDT])
+
+    def parsed_page_sizes(self):
+        """The typed list as clean integers: sorted, deduped, nothing silly left in it.
+
+        Spaces, a stray comma, `25 10` typed in the wrong order or a `999999` are all things a
+        person editing one text box will do, and none of them should reach the storefront.
+        """
+        sizes = []
+        for part in self.order_page_sizes.replace(";", ",").split(","):
+            try:
+                size = int(part)
+            except ValueError:
+                continue
+            if 1 <= size <= self.MAX_PAGE_SIZE and size not in sizes:
+                sizes.append(size)
+        return sorted(sizes)
+
+    @property
+    def page_sizes(self):
+        # An emptied box still has to leave the page with a dropdown, so fall back rather than 500.
+        return self.parsed_page_sizes() or [10]
+
+    @property
+    def default_page_size(self):
+        sizes = self.page_sizes
+        return self.order_page_default_size if self.order_page_default_size in sizes else sizes[0]
+
+    def clean(self):
+        errors = {}
+        sizes = self.parsed_page_sizes()
+        if not sizes:
+            errors["order_page_sizes"] = "List at least one batch size, for example: 10, 25, 50."
+        elif self.order_page_default_size not in sizes:
+            errors["order_page_default_size"] = "Use one of the choices above: " + ", ".join(
+                str(size) for size in sizes
+            ) + "."
+        if errors:
+            raise ValidationError(errors)
 
 
 

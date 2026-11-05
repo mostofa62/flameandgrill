@@ -16,4 +16,5 @@ urlpatterns = [
     path("checkout/", views.checkout, name="checkout"),
     path("orders/", views.my_orders, name="my_orders"),
     path("orders/<str:reference>/", views.order_detail, name="order_detail"),
+    path("orders/<str:reference>/invoice.pdf", views.order_invoice, name="order_invoice"),
 ]

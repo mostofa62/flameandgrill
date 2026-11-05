@@ -76,6 +76,7 @@
       <dt>Payment</dt><dd>{{ order.get_payment_method_display }}</dd>
       {% if order.note %}<dt>Notes</dt><dd>{{ order.note }}</dd>{% endif %}
     </dl>
+    <a class="button button-ghost button-block" href="{% url 'foods:order_invoice' order.reference %}">Download invoice (PDF)</a>
     <a class="button button-primary button-block" href="{% url 'foods:home' %}">Order more</a>
     {% if user.is_authenticated %}
       <a class="button button-ghost button-block" href="{% url 'foods:my_orders' %}">My orders</a>

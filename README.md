@@ -13,6 +13,7 @@ group-scoped admin lists, `notifications` for the order emails Celery sends.
 - `django-environ` for `.env` config
 - `django-solo` for single-row site settings and mail settings
 - Celery + Redis for order emails, so a slow send never holds up a checkout
+- ReportLab for the order invoice PDF (pure Python, so nothing extra goes into the image)
 - WhiteNoise for static files, Gunicorn in containers
 
 ## Quick start (host)
@@ -80,8 +81,9 @@ compose file).
 | `/cart/` | cart: update quantity, remove, empty |
 | `/cart/add/<id>/`, `/cart/update/<id>/`, `/cart/remove/<id>/`, `/cart/clear/` | POST-only cart actions |
 | `/checkout/` | order type, guest details, payment, creates the order |
-| `/orders/` | signed-in user's orders |
+| `/orders/` | signed-in user's orders, newest first: `?q=` search, `?per=` batch size, `?cursor=` + `?dir=` paging |
 | `/orders/<reference>/` | single order confirmation |
+| `/orders/<reference>/invoice.pdf` | the same order as a downloadable PDF invoice |
 | `/accounts/login/`, `/accounts/register/`, `/accounts/logout/` | auth |
 | `/accounts/profile/` | signed-in customer's own details: name, sign-in address, phone |
 | `/accounts/password/change/` | new password + the emailed code (reached from the profile) + its `…/done/` page |
@@ -350,7 +352,9 @@ validation still rejects the wrong combination.
 ## Site settings and currency
 
 Admin → *Site settings* controls the name, tagline and opening hours used in the header,
-hero, footer and page titles, plus the currency: `BDT` (৳) or `AUD` ($). The symbol comes
+hero, footer and page titles, the currency — `BDT` (৳) or `AUD` ($) — and the batch sizes a
+customer can pick on their order history (see
+[Paging and searching the order history](#paging-and-searching-the-order-history)). The symbol comes
 from `SiteSetting.currency_symbol` via `foods/context_processors.py`, so switching it
 re-labels every price without a code change or restart. Default is `BDT` to match the
 seeded menu; switch to `AUD` for the Australian launch.
@@ -368,6 +372,85 @@ The same field also decides which mobile numbers the storefront accepts — see
 [Phone numbers follow the site's country](#phone-numbers-follow-the-sites-country).
 Mail has its own single row, *Email settings*, covered by
 [Order emails](#order-emails-the-queue-and-retries).
+
+## Paging and searching the order history
+
+`/orders/` is a signed-in customer's own history, newest first. A toolbar above the list searches
+it (`?q=` across the order reference, the billed name, the phone and every dish name) and picks how
+many rows a page holds (`?per=`), and the two buttons under the list walk the rest of it.
+
+The walk is by **cursor, not page number** (`foods/pagination.py`). A page number is a promise about
+rows that may not exist yet: as soon as the customer orders again, every older row shifts one place
+and page 3 is silently a different page, while a hand-typed `?page=9000` makes Postgres read nine
+thousand rows to throw them away. So each link carries a signed token (`django.core.signing`, its
+own salt) holding the *ordering key* of the row the window ended on — `created_at` plus `id`,
+because two orders can share a second — and the next page asks for the rows strictly past it. One
+indexed comparison per hop, and a token nobody can forge or deepen: a stale or tampered cursor falls
+back to the newest page instead of erroring. Whether a direction still exists comes from fetching
+`per_page + 1` rows and dropping the extra.
+
+Because a cursor has no page numbers, the pager says where you are with the dates the window spans.
+`q` and `per` ride along on every link — the helper rebuilds the query string from `request.GET`
+minus `cursor`/`dir` — while the toolbar form itself never carries a cursor, so searching or
+changing the batch size restarts the walk at the top. The helper hands back query strings rather
+than URLs; the template builds the path with `{% url %}`, which keeps the routed `/flameandgrill`
+prefix correct.
+
+The batch sizes come from the same *Site settings* row as the name and the currency, under
+**Order history page**: `order_page_sizes` is a comma-separated list (`10, 25, 50`) and
+`order_page_default_size` is what a fresh `/orders/` shows. That list is both what the dropdown
+offers and what `?per=` is matched against, so a query string can never ask for more rows than the
+site is willing to render — an unknown `per` quietly becomes the default. `SiteSetting.parsed_page_sizes()`
+sorts it, drops repeats and drops anything above `MAX_PAGE_SIZE` (200), so a mistyped `999999` or a
+stray comma costs a choice rather than the page; `page_sizes` then falls back to `[10]` if the box is
+emptied and `default_page_size` falls to the smallest listed size if the default is no longer there.
+`SiteSetting.clean()` refuses a save whose default isn't one of the choices, so the admin is the only
+place the mismatch could surface and it never reaches a customer. Save the row and the next page view
+uses the new list — no restart, since `my_orders` reads the row per request like the currency does.
+
+## The order invoice (PDF)
+
+`/orders/<reference>/invoice.pdf` answers with an A4 PDF, reached from two places: the **Download
+invoice (PDF)** button on the order page and an **Invoice** button on every row of *My orders*. The
+bytes are drawn from the order on every request (`foods/invoice.py`) and nothing is written to disk:
+a download a month later still matches the row, there is no file to clean up, and the media volume
+stays out of it.
+
+The document carries what an order actually holds: the mark and the site name, reference, placed
+date and status, who it is billed to, the delivery address or the collection time, the payment
+method, one line per dish with quantity, unit price and line total, the subtotal as the total, and
+the kitchen note. So the order reference *is* the document number and there is no invoice sequence,
+no VAT line and no delivery charge — because none of those exist as columns. Turning it into a
+formal tax invoice is first a decision about `Order`'s fields, not about the PDF.
+
+How it is laid out, and why:
+
+- **One A4 sheet.** 16mm margins, and the frame stops 20mm above the foot so nothing lands on the
+  page band. A normal order fits one side; a long one flows to a second page with the dish header
+  row repeated (`repeatRows=1`) and the page number drawn by `_page_footer`.
+- **The storefront's own colours, kept light.** `CHARCOAL`, `MUTED`, `ASH`, `RULE`, `EMBER` and
+  `GOLD` mirror the `:root` variables in `static/css/style.css`. Paper stays white: only the header
+  rule, the table's underline and the grand total take ember, the label type and the page band take
+  gold and muted brown, and the two washes behind the party block and the total row are `--ash`.
+  Nothing prints a dark block, so the sheet costs almost no ink.
+- **The logo comes from `logo.svg`.** That file is only a wrapper around one base64 PNG, so
+  `_logo()` pulls it out, thumbnails it to 200px (17mm on paper is past 300dpi), saves it as a
+  quality-82 JPEG and keeps it for the process. A lossless copy of that artwork would have made
+  every invoice 57KB instead of 23KB. If the artwork is missing the invoice prints without it.
+- **Amounts are right-aligned and grouped** (`$1,234.00`), so columns of totals read down the page.
+
+Two things worth knowing before editing it:
+
+- Access follows the order page, which is reachable by anyone holding the reference. That is on
+  purpose — a guest who never signed in gets the invoice their confirmation email linked to.
+- ReportLab's standard fonts are WinAnsi only, so `৳` has no glyph: `currency_prefix()` falls back
+  to the code (`BDT 45.00`), and every string goes through `_text()`, which escapes `&` and `<`
+  before a `Paragraph` sees them. A dish called "Fish & Chips <Large>" prints correctly; unescaped,
+  it would break the document.
+
+`reportlab` sits in `requirements.txt`, so the public deployment picks it up on the next image
+build. The dev container needs it installed once (`pip install reportlab` inside `web`) because the
+bind mount covers the code, not site-packages. Pillow, which the logo step uses, is already there.
 
 ## Order emails, the queue and retries
 
