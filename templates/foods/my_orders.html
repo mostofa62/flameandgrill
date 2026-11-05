@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}My orders · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>My orders</h1>
+  <p>Everything ordered from this account, newest first.</p>
+</section>
+
+{% if orders %}
+  <div class="order-list">
+    {% for order in orders %}
+      {% with items=order.items.all %}
+        <article class="order-ticket">
+          <header class="order-ticket-head">
+            <div class="order-ticket-id">
+              <span class="order-ticket-ref">{{ order.reference }}</span>
+              <span class="order-ticket-date">{{ order.created_at|date:"d M Y, H:i" }}</span>
+            </div>
+            <span class="badge badge-status status-{{ order.status }}">{{ order.get_status_display }}</span>
+          </header>
+
+          <ul class="order-ticket-items">
+            {% for item in items|slice:":3" %}
+              <li>
+                <span class="ticket-thumb">
+                  {% if item.food.image_url %}
+                    <img src="{{ item.food.image_url }}" alt="{{ item.food_name }}">
+                  {% else %}
+                    <img src="{% static 'images/logo.svg' %}" alt="">
+                  {% endif %}
+                </span>
+                <span class="ticket-item-name">{{ item.food_name }}</span>
+                <span class="ticket-item-qty">× {{ item.quantity }}</span>
+                <span class="ticket-item-total">{{ currency }}{{ item.line_total|floatformat:2 }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+          {% if items|length > 3 %}
+            <p class="ticket-more">
+              and {{ items|length|add:"-3" }} more dish{{ items|length|add:"-3"|pluralize }} —
+              <a href="{{ order.get_absolute_url }}">see the full order</a>
+            </p>
+          {% endif %}
+
+          <footer class="order-ticket-foot">
+            <span class="ticket-method">
+              {{ order.get_fulfillment_method_display }}{% if order.arrival_minutes %} · about {{ order.arrival_minutes }} min{% endif %}
+              · {{ order.total_quantity }} item{{ order.total_quantity|pluralize }}
+            </span>
+            <strong class="ticket-total">{{ currency }}{{ order.subtotal|floatformat:2 }}</strong>
+            <a class="button button-ghost button-small" href="{{ order.get_absolute_url }}">View order</a>
+          </footer>
+        </article>
+      {% endwith %}
+    {% endfor %}
+  </div>
+{% else %}
+  <p class="empty-state">No orders yet. <a href="{% url 'foods:home' %}">Start with the menu</a>.</p>
+{% endif %}
+{% endblock %}

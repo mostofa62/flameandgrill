@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Order {{ order.reference }} · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head order-page-head">
+  <div>
+    <h1>Order {{ order.reference }}</h1>
+    <p>Placed {{ order.created_at|date:"d M Y, H:i" }} · {{ order.get_fulfillment_method_display }}</p>
+  </div>
+  <span class="badge badge-status status-{{ order.status }}">{{ order.get_status_display }}</span>
+</section>
+
+<div class="order-layout">
+  <div class="order-main">
+    <section class="order-card">
+      <h2>Where it is</h2>
+      {% if order.progress %}
+        <ol class="order-track">
+          {% for step in order.progress %}
+            <li class="track-step track-{{ step.state }}">
+              <span class="track-dot" aria-hidden="true"></span>
+              <span class="track-label">{{ step.label }}</span>
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <p class="track-closed">This order was cancelled, so nothing is on the grill. Order again from the menu whenever you are ready.</p>
+      {% endif %}
+    </section>
+
+    <section class="order-card">
+      <h2>Dishes</h2>
+      <ul class="order-ticket-items">
+        {% for item in order.items.all %}
+          <li>
+            <span class="ticket-thumb">
+              {% if item.food.image_url %}
+                <img src="{{ item.food.image_url }}" alt="{{ item.food_name }}">
+              {% else %}
+                <img src="{% static 'images/logo.svg' %}" alt="">
+              {% endif %}
+            </span>
+            <span class="ticket-item-name">{{ item.food_name }}</span>
+            <span class="ticket-item-qty">× {{ item.quantity }}</span>
+            <span class="ticket-item-total">{{ currency }}{{ item.line_total|floatformat:2 }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+      <dl class="summary-list">
+        <dt>{{ order.total_quantity }} item{{ order.total_quantity|pluralize }}</dt>
+        <dd class="summary-total">{{ currency }}{{ order.subtotal|floatformat:2 }}</dd>
+      </dl>
+    </section>
+  </div>
+
+  <aside class="order-card">
+    <h2>{{ order.get_fulfillment_method_display }}</h2>
+    <p class="method-callout">
+      {% if order.is_delivery %}
+        A rider takes it out to you — pay {{ order.get_payment_method_display|lower }} on arrival.
+      {% elif order.fulfillment_method == 'takeaway' %}
+        Ready to collect in about {{ order.arrival_minutes }} minutes, around
+        {{ order.scheduled_arrival|date:"H:i" }} — pay at the counter.
+      {% else %}
+        Table held for about {{ order.arrival_minutes }} minutes, around
+        {{ order.scheduled_arrival|date:"H:i" }} — pay when you finish.
+      {% endif %}
+    </p>
+    <dl class="detail-list">
+      <dt>Name</dt><dd>{{ order.full_name }}</dd>
+      <dt>Phone</dt><dd>{{ order.phone }}</dd>
+      {% if order.email %}<dt>Email</dt><dd>{{ order.email }}</dd>{% endif %}
+      {% if order.address %}<dt>Address</dt><dd>{{ order.address }}</dd>{% endif %}
+      <dt>Payment</dt><dd>{{ order.get_payment_method_display }}</dd>
+      {% if order.note %}<dt>Notes</dt><dd>{{ order.note }}</dd>{% endif %}
+    </dl>
+    <a class="button button-primary button-block" href="{% url 'foods:home' %}">Order more</a>
+    {% if user.is_authenticated %}
+      <a class="button button-ghost button-block" href="{% url 'foods:my_orders' %}">My orders</a>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

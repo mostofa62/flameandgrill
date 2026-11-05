@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+
+{% block title %}Checkout · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>Checkout</h1>
+  <p>Tell us how you want it and where to reach you.</p>
+</section>
+
+<div class="checkout-layout">
+  <form class="checkout-form" method="post" action="{% url 'foods:checkout' %}">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+      <ul class="field-errors">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    {% endif %}
+
+    <fieldset class="choice-group">
+      <legend class="group-label">How should you get it?</legend>
+      {% for choice in form.fulfillment_method %}
+        <label class="choice-card">
+          {{ choice.tag }}
+          <span class="choice-body">
+            <strong>{{ choice.data.label }}</strong>
+            {% if choice.data.value == 'delivery' %}
+              <small>A rider brings it hot and takes cash at the door.</small>
+            {% elif choice.data.value == 'takeaway' %}
+              <small>You pick it up from the counter — we pack it for your arrival time.</small>
+            {% else %}
+              <small>Eat it here at a table — we keep your plates warm for when you arrive.</small>
+            {% endif %}
+          </span>
+        </label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="field-row">
+      <div class="field">
+        <label class="field-label" for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }}</label>
+        {{ form.full_name }}
+        {% for error in form.full_name.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div class="field">
+        <label class="field-label" for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
+        {{ form.email }}
+        {% for error in form.email.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        {% if form.email.help_text %}<div class="field-help">{{ form.email.help_text|safe }}</div>{% endif %}
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="field-label" for="{{ form.phone.id_for_label }}">{{ form.phone.label }}</label>
+      {{ form.phone }}
+      {% for error in form.phone.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      {% if form.phone.help_text %}<div class="field-help">{{ form.phone.help_text|safe }}</div>{% endif %}
+    </div>
+
+    <div class="field" data-when="delivery">
+      <label class="field-label" for="{{ form.address.id_for_label }}">Delivery address</label>
+      {{ form.address }}
+      {% for error in form.address.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      <p class="field-help">Street, house and landmark so the rider finds you.</p>
+    </div>
+
+    <div class="field field-inline" data-when="takeaway dine_in">
+      <label class="field-label" for="{{ form.arrival_minutes.id_for_label }}">I will be there in</label>
+      <span class="field-affix">
+        {{ form.arrival_minutes }}
+        <span class="affix-text">minutes</span>
+      </span>
+      {% for error in form.arrival_minutes.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+      <p class="field-help">Between 10 minutes and 4 hours, so the kitchen times it for you.</p>
+    </div>
+
+    <fieldset class="choice-group">
+      <legend class="group-label">Payment</legend>
+      {% for choice in form.payment_method %}
+        <label class="choice-card choice-card-payment">
+          {{ choice.tag }}
+          <span class="choice-body">
+            <strong>{{ choice.data.label }}</strong>
+            <small>Cash to the rider, or at the counter when you collect or finish dining.</small>
+          </span>
+        </label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="field">
+      <label class="field-label" for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>
+      {{ form.note }}
+      {% for error in form.note.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    </div>
+
+    <button type="submit" class="button button-primary button-block button-large">
+      Place order · {{ currency }}{{ cart.subtotal|floatformat:2 }}
+    </button>
+  </form>
+
+  <aside class="summary-card">
+    <h2>In this order</h2>
+    <ul class="summary-items">
+      {% for line in cart_items %}
+        <li>
+          <span>{{ line.food.name }} × {{ line.quantity }}</span>
+          <span>{{ currency }}{{ line.line_total|floatformat:2 }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    <dl class="summary-list">
+      <dt>Subtotal</dt><dd class="summary-total">{{ currency }}{{ cart.subtotal|floatformat:2 }}</dd>
+    </dl>
+    <p class="summary-note">Nothing is charged now — you pay in cash when the food reaches you or when you arrive.</p>
+    <a class="button button-ghost button-block" href="{% url 'foods:cart_detail' %}">Edit cart</a>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    var form = document.querySelector(".checkout-form");
+    if (!form) { return; }
+
+    function sync() {
+      var checked = form.querySelector('input[name="fulfillment_method"]:checked');
+      var value = checked ? checked.value : "";
+      form.querySelectorAll("[data-when]").forEach(function (block) {
+        block.hidden = block.getAttribute("data-when").split(" ").indexOf(value) === -1;
+      });
+      form.querySelectorAll(".choice-card").forEach(function (card) {
+        card.classList.toggle("is-selected", card.querySelector("input").checked);
+      });
+    }
+
+    form.querySelectorAll('input[name="fulfillment_method"]').forEach(function (radio) {
+      radio.addEventListener("change", sync);
+    });
+    sync();
+  })();
+</script>
+{% endblock %}

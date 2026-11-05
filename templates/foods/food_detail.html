@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ food.name }} · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="dish-page">
+  <div class="dish-media">
+    {% if food.image_url %}
+      <img src="{{ food.image_url }}" alt="{{ food.name }}">
+    {% else %}
+      <img src="{% static 'images/logo.svg' %}" alt="{{ food.name }} artwork placeholder">
+    {% endif %}
+  </div>
+
+  <div class="dish-info">
+    <p class="food-category"><a href="{{ food.category.get_absolute_url }}">{{ food.category.name }}</a></p>
+    <h1>{{ food.name }}</h1>
+    <p class="price price-large">{{ currency }}{{ food.price|floatformat:2 }}</p>
+    <p class="dish-meta">Ready in about {{ food.prep_time_minutes }} minutes{% if not food.is_available %} · currently unavailable{% endif %}</p>
+    <p class="dish-description">{{ food.description|default:"No description yet." }}</p>
+
+    {% if food.is_available %}
+      <form class="dish-buy-form" method="post" action="{% url 'foods:cart_add' food.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="food" value="{{ food.pk }}">
+        <label class="field-label" for="id_quantity">Quantity</label>
+        <input class="input input-quantity" type="number" name="quantity" value="1" min="1" max="50" id="id_quantity">
+        <button type="submit" class="button button-primary">Add to cart</button>
+      </form>
+    {% else %}
+      <p class="empty-state">This dish is off the menu right now.</p>
+    {% endif %}
+  </div>
+</section>
+
+{% if related %}
+  <section class="menu-section">
+    <h2 class="section-title">More from {{ food.category.name }}</h2>
+    <div class="food-grid">
+      {% for item in related %}
+        {% include "foods/_food_card.html" with food=item %}
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

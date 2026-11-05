@@ -1,0 +1,28 @@
+{% autoescape off %}Hi {{ order.full_name|default:"there" }},
+
+Thanks for eating with {{ site_name }}. Order {{ order.reference }} is in the queue.
+
+{% for item in order.items.all %}{{ item.quantity }} x {{ item.food_name }} - {{ currency }}{{ item.line_total|floatformat:2 }}
+{% endfor %}
+Total: {{ currency }}{{ order.subtotal|floatformat:2 }}
+
+{% if order.is_delivery %}Delivery to:
+{{ order.address }}
+
+We will call {{ order.phone }} before the rider leaves.
+{% elif order.needs_arrival_time %}You told us you are coming in about {{ order.arrival_minutes }} minutes.
+Call on the way: {{ order.phone }}
+{% endif %}
+{% if order.note %}Your note for the kitchen:
+{{ order.note }}
+{% endif %}
+Track or repeat this order: {{ order_url }}
+{% if claim_url %}
+We also saved these details to {{ order.email }}, so you can pick up where you left off.
+Set a password for the account here (the link works for three days):
+{{ claim_url }}
+{% endif %}
+Hours: {{ opening_hours }}
+
+If anything above looks wrong, reply to this email and we will fix it before the food goes out.
+{% endautoescape %}

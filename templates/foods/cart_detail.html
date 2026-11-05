@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Your cart · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>Your cart</h1>
+  <p>Review the plates below, then choose a delivery spot.</p>
+</section>
+
+{% if cart_items %}
+  <div class="cart-layout">
+    <div class="cart-lines">
+      {% for line in cart_items %}
+        <div class="cart-line">
+          <a class="cart-line-thumb" href="{{ line.food.get_absolute_url }}">
+            {% if line.food.image_url %}
+              <img src="{{ line.food.image_url }}" alt="{{ line.food.name }}">
+            {% else %}
+              <img src="{% static 'images/logo.svg' %}" alt="">
+            {% endif %}
+          </a>
+          <div class="cart-line-info">
+            <h3><a href="{{ line.food.get_absolute_url }}">{{ line.food.name }}</a></h3>
+            <p class="food-category">{{ line.food.category.name }} · {{ currency }}{{ line.food.price|floatformat:2 }} each</p>
+          </div>
+          <form class="qty-stepper" method="post" action="{% url 'foods:cart_update' line.food.pk %}">
+            {% csrf_token %}
+            <button type="submit" name="set_quantity" value="1" class="qty-apply" title="Apply the typed quantity">Set</button>
+            <button type="submit" name="decrease" value="1" class="qty-step qty-step-down" aria-label="One less {{ line.food.name }}">&minus;</button>
+            <label class="visually-hidden" for="qty-{{ line.food.pk }}">Quantity of {{ line.food.name }}</label>
+            <input class="qty-input" id="qty-{{ line.food.pk }}" type="number" name="quantity" value="{{ line.quantity }}" min="0" max="50" inputmode="numeric">
+            <button type="submit" name="increase" value="1" class="qty-step qty-step-up" aria-label="One more {{ line.food.name }}">+</button>
+          </form>
+          <p class="cart-line-total">{{ currency }}{{ line.line_total|floatformat:2 }}</p>
+          <form method="post" action="{% url 'foods:cart_remove' line.food.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="line-remove" title="Remove {{ line.food.name }} from the cart" aria-label="Remove {{ line.food.name }}">&times;</button>
+          </form>
+        </div>
+      {% endfor %}
+
+      <form method="post" action="{% url 'foods:cart_clear' %}" class="cart-clear">
+        {% csrf_token %}
+        <button type="submit" class="button button-ghost button-small">Empty the cart</button>
+      </form>
+    </div>
+
+    <aside class="summary-card">
+      <h2>Order summary</h2>
+      <dl class="summary-list">
+        <dt>Items</dt><dd>{{ cart_count }}</dd>
+        <dt>Subtotal</dt><dd class="summary-total">{{ currency }}{{ cart.subtotal|floatformat:2 }}</dd>
+      </dl>
+      <p class="summary-note">Delivery is charged on arrival. Kitchen confirms your order by phone.</p>
+      <a class="button button-primary button-block button-large" href="{% url 'foods:checkout' %}">
+        Checkout · {{ currency }}{{ cart.subtotal|floatformat:2 }}
+      </a>
+      <a class="button button-ghost button-block" href="{% url 'foods:home' %}">Keep browsing the menu</a>
+    </aside>
+  </div>
+{% else %}
+  <p class="empty-state">
+    Your cart is empty. <a href="{% url 'foods:home' %}">Go to the menu</a> and add a few dishes.
+  </p>
+{% endif %}
+{% endblock %}

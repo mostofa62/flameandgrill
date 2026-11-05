@@ -1,0 +1,84 @@
+from django import forms
+
+from users.phones import PhoneRuleMixin
+
+from .models import Food, Order
+
+TEXT_INPUT = forms.TextInput(attrs={"class": "input"})
+TEXTAREA_INPUT = forms.Textarea(attrs={"class": "input", "rows": 3})
+
+
+class CartAddForm(forms.Form):
+    food = forms.ModelChoiceField(
+        queryset=Food.objects.filter(is_available=True), widget=forms.HiddenInput
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        max_value=50,
+        initial=1,
+        widget=forms.NumberInput(attrs={"class": "input input-quantity", "min": 1, "max": 50}),
+    )
+
+
+class CheckoutForm(PhoneRuleMixin, forms.ModelForm):
+    MIN_ARRIVAL_MINUTES = 10
+    MAX_ARRIVAL_MINUTES = 240
+
+    # The model keeps email blank so orders taken before it was collected stay editable, but
+    # every new order leaves us a way to reach the customer besides a phone call.
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(
+            attrs={"class": "input", "placeholder": "you@example.com", "maxlength": "254"}
+        ),
+        help_text="So we can write to you if the kitchen has a question about this order.",
+    )
+
+    class Meta:
+        model = Order
+        fields = (
+            "full_name",
+            "email",
+            "phone",
+            "fulfillment_method",
+            "arrival_minutes",
+            "address",
+            "payment_method",
+            "note",
+        )
+        widgets = {
+            "full_name": TEXT_INPUT,
+            "phone": forms.TextInput(attrs={"class": "input"}),
+            "fulfillment_method": forms.RadioSelect(attrs={"class": "choice-input"}),
+            "arrival_minutes": forms.NumberInput(
+                attrs={"class": "input input-quantity", "min": 10, "max": 240, "placeholder": "30"}
+            ),
+            "address": TEXTAREA_INPUT,
+            "payment_method": forms.RadioSelect(attrs={"class": "choice-input"}),
+            "note": TEXTAREA_INPUT,
+        }
+
+    def clean(self):
+        cleaned = super().clean()
+        method = cleaned.get("fulfillment_method")
+        address = (cleaned.get("address") or "").strip()
+        minutes = cleaned.get("arrival_minutes")
+
+        if method == Order.DELIVERY:
+            cleaned["arrival_minutes"] = None
+            if not address:
+                self.add_error("address", "Add the address we should deliver to.")
+        elif method in (Order.TAKEAWAY, Order.DINE_IN):
+            cleaned["address"] = ""
+            if not minutes:
+                self.add_error(
+                    "arrival_minutes",
+                    "Tell us how many minutes from now you are coming.",
+                )
+            elif not self.MIN_ARRIVAL_MINUTES <= minutes <= self.MAX_ARRIVAL_MINUTES:
+                self.add_error(
+                    "arrival_minutes",
+                    f"Pick a time between {self.MIN_ARRIVAL_MINUTES} minutes and "
+                    f"{self.MAX_ARRIVAL_MINUTES // 60} hours.",
+                )
+        return cleaned

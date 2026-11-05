@@ -1,0 +1,494 @@
+# Flame & Grill Smokehouse
+
+A Django food-ordering web app: browse dishes by category, add them to a session shopping
+cart, and place a delivery order as a guest or a signed-in user. Menu, orders, site
+branding, currency and mail delivery are all editable from the Django admin. Three apps:
+`foods` for the menu, cart and orders, `users` for accounts, authentication and the
+group-scoped admin lists, `notifications` for the order emails Celery sends.
+
+## Stack
+
+- Python 3.12, Django 4.2
+- PostgreSQL (via `psycopg2`)
+- `django-environ` for `.env` config
+- `django-solo` for single-row site settings and mail settings
+- Celery + Redis for order emails, so a slow send never holds up a checkout
+- WhiteNoise for static files, Gunicorn in containers
+
+## Quick start (host)
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_menu                # 5 categories, 16 dishes
+python manage.py seed_groups              # customer + customer manager groups
+python manage.py create_super_admin \
+  --email owner@example.com --full-name "Owner Name" --phone 0412345678
+python manage.py runserver
+```
+
+Site is on http://127.0.0.1:8000/ , admin on http://127.0.0.1:8000/admin/ .
+
+Running this on a database that already has the tables from before the accounts app existed
+needs one extra step first — see [Existing databases](#existing-databases).
+
+To put rows in the Customers and Customer managers admin lists for the demo, run
+`python manage.py seed_groups --demo` — see
+[Groups and the admin lists](#groups-and-the-admin-lists).
+
+## Configuration
+
+Settings read `.env` from the project root (`flame_grill/settings.py`).
+
+| Key | Purpose | Default |
+| --- | --- | --- |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | database credentials | `flameandgrill`, `postgres`, empty, `5432` |
+| `POSTGRES_HOST` | database host for containerised runs | `host.docker.internal` |
+| `DB_HOST` | overrides `POSTGRES_HOST` when running on the host machine | `localhost` |
+| `SITE_PATH_PREFIX` | path prefix Django prepends to generated URLs, e.g. `/flameandgrill` | empty |
+| `DJANGO_SECRET_KEY` | secret key | insecure dev key |
+| `DEBUG` | debug mode | `true` |
+| `ALLOWED_HOSTS` | comma-separated hosts | `*` |
+| `CSRF_TRUSTED_ORIGINS` | comma-separated https origins behind the proxy | `https://proto.cu.ac.bd` |
+| `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` | the redis Celery works off | `redis://localhost:6379/0`, `/1` |
+| `NOTIFICATION_MAX_ATTEMPTS` | how many times one message may be tried | `5` |
+| `NOTIFICATION_RETRY_BASE_SECONDS` | first wait, doubled on every later attempt; also how often Beat looks for overdue rows | `60` |
+| `NOTIFICATION_RETRY_MAX_SECONDS` | the wait ceiling | `3600` |
+| `CELERY_TASK_ALWAYS_EAGER` | run tasks inside the request instead of queuing them (tests) | `false` |
+| `DEFAULT_FROM_EMAIL` | sender only until Email Settings holds a from address | dev address |
+
+`REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD` describe the same redis the app already
+reaches through `CELERY_BROKER_URL`; the queue code reads the broker URL, not those four.
+
+The retry values live in the environment rather than in the admin because they are about how hard
+the queue tries, not what the customer reads. Each `Notification` row keeps its own copy of
+`max_attempts`, so changing the number later does not rewrite what older messages were promised —
+and *Notifications* in the admin shows what a row has actually used.
+
+`DB_HOST` exists because `host.docker.internal` only resolves inside a container: the host
+run uses `localhost:5433`, the container uses `host.docker.internal` (overridden in the
+compose file).
+
+## URLs
+
+| Path | View |
+| --- | --- |
+| `/` | menu home: hero, most-ordered, dishes grouped by category, `?q=` search |
+| `/menu/<slug>/` | one category |
+| `/dish/<slug>/` | dish detail with quantity + add to cart |
+| `/cart/` | cart: update quantity, remove, empty |
+| `/cart/add/<id>/`, `/cart/update/<id>/`, `/cart/remove/<id>/`, `/cart/clear/` | POST-only cart actions |
+| `/checkout/` | order type, guest details, payment, creates the order |
+| `/orders/` | signed-in user's orders |
+| `/orders/<reference>/` | single order confirmation |
+| `/accounts/login/`, `/accounts/register/`, `/accounts/logout/` | auth |
+| `/accounts/password-reset/` | ask for a password link (also how a guest account gets one) |
+| `/accounts/password-reset/<uid>/<token>/` | choose the password, reached from an emailed link |
+| `/admin/` | admin panel |
+
+## Signing in
+
+Accounts live in their own `users` app, not in `foods`. `AUTH_USER_MODEL` is `users.User`
+(`users/models.py`), an `AbstractBaseUser` whose `USERNAME_FIELD` is `email`, so `full_name`
+and `phone` live on the account itself and there are no usernames and no `Profile` table.
+The app also holds the login/register views, forms and URLs, the auth backend, the group
+definitions, and the two management commands.
+
+`users/backends.py` (`EmailOrPhoneBackend`, the only entry in `AUTHENTICATION_BACKENDS`)
+resolves the identifier typed into the sign-in box, so both the admin dashboard and
+`/accounts/login/` accept:
+
+- email, case-insensitive (`OWNER@flamegrill.com.au` works — `users/managers.py` and
+  `User.save()` both fold the address to lowercase, so one identity per address)
+- the phone saved on the account, in any spacing and with or without the `+880`
+  / `+61` country code or trunk `0` — `0412345678`, `+61 412 345 678` and `61412345678`
+  are the same number to the backend
+
+Anything containing `@` is treated as an email and only ever matched against `email`, so a
+phone number containing `@` can never be mistaken for an address.
+
+Registration is email-only: `/accounts/register/` requires a well-formed address (`email` is
+the only identity the account has), and an address already in use is rejected whatever case or
+surrounding spaces it was typed in — `User.clean()` folds it to lowercase before the
+uniqueness check — the same fold `save()` applies — so a duplicate can't slip past validation
+and fail on the unique index instead. Full name and phone stay optional.
+
+An address left behind by a **guest order** is the exception: that account exists but nobody
+has ever given it a password, so registering with it claims it instead of refusing it.
+`RegisterForm.clean_email` (`users/forms.py`) tells those two apart with
+`User.is_provisional` — no usable password — and `clean()` then saves over the existing row,
+which is what keeps the orders already placed under that address with the person placing them.
+A real account still gets "An account already uses this address."
+
+The password is always checked by `ModelBackend`, so a resolved identifier grants nothing
+without the right password. Two accounts sharing one phone number resolve to the lower
+primary key, so keep numbers unique. The admin sign-in box uses `AdminSignInForm`
+(`users/forms.py`), wired up in `users/apps.py:ready()` as `admin.site.login_form`, and the
+storefront box is `StyledAuthenticationForm` in the same file — both worded the same way and
+both show an example phone number from the site's current country (see
+[Phone numbers](#phone-numbers-follow-the-sites-country)).
+
+Every password box on the site — sign-up, storefront sign-in, admin sign-in and the admin's
+password-change page — gets a show/hide eye button from
+`static/js/password-toggle.js`, loaded by `templates/base.html` and by the
+`templates/admin/base_site.html` override. It is progressive enhancement: with JavaScript off
+the fields are ordinary password inputs.
+
+`User` (`full_name`, `phone`) also prefills name, email and phone on `/checkout/`.
+
+## Phone numbers follow the site's country
+
+`users/phones.py` keeps one rule per market and picks the active one from
+`SiteSetting.currency` — the same admin row that chooses the ৳ or $ symbol, so switching the
+store to Australia switches the phone validation with it and needs no code change.
+
+| Currency | Country | Accepted (national or international, any spacing) | Stored as |
+| --- | --- | --- | --- |
+| `BDT` | Bangladesh | `01712345678`, `+880 1712 345678`, `008801712345678` | `01712345678` |
+| `AUD` | Australia | `0412345678`, `+61 412 345 678`, `0061412345678` | `0412345678` |
+
+Anything that is not a number for the current country is rejected with a message naming that
+country and its example format, and the field's placeholder and help text come from the same
+rule. `PhoneRuleMixin` applies it to `/accounts/register/` (where a number stays optional —
+blank is still blank) and to `/checkout/` (where it is required).
+
+Deliberately *not* a model validator: a manager editing an order after the site switches
+currency should still be able to save the number the customer gave. Sign-in is lenient too —
+`comparable_digits()` strips whichever country code is present, so a Bangladeshi number saved
+before the switch still signs in afterwards.
+
+## Groups and the admin lists
+
+Two groups are seeded by `python manage.py seed_groups` (it re-runs safely):
+
+| Group | Who gets it | What it allows |
+| --- | --- | --- |
+| `customer` | every account created through `/accounts/register/` (`users/groups.py:make_customer`) | storefront only — no admin access |
+| `customer manager` | assigned by a superuser, or with `seed_groups --make-manager EMAIL` | admin sign-in limited to the food menu plus reading the customer list |
+
+Each group has its own list on `/admin/`, built from a proxy model in `users/models.py`
+(`Customer`, `CustomerManager`) and a read-only `ModelAdmin` in `users/admin.py` that
+filters `User` by `groups__name`. So the menu shows:
+
+| Admin entry | Rows it lists | Superuser | Customer manager |
+| --- | --- | --- | --- |
+| *Customers* | accounts in the `customer` group | yes | **yes** (`view_customer`) |
+| *Customer managers* | staff accounts in the `customer manager` group | yes | no — 403 |
+| *Users* | every account, full edit | yes | no |
+| *Categories* / *Foods* | the menu | yes | yes, add/change/delete |
+
+The lists are read-only: add, change and delete are refused, so accounts are still created
+and edited under *Users*, which only a superuser can reach. The detail page deliberately
+omits `password` from its field list — a read-only page would otherwise print the password
+hash for anyone who can see the list. Orders are counted per row via the `orders` relation,
+so the customer list doubles as a "who has ordered" view once there are orders.
+
+`customer manager` holds exactly `view/add/change/delete` for `Category` and `Food` plus
+`view_customer`, and nothing else: orders, guests, site settings, auth groups and the
+*Customer managers* list return 403. `--make-manager` also sets `is_staff`, which is what
+lets the account reach the admin at all; `is_superuser` stays off, so managers never inherit
+permissions. Because the restriction is plain Django permissions, it is enforced by the admin
+views themselves rather than by hiding links. To let managers read each other too, add one
+tuple for `("users", "customermanager", ("view",))` to `MANAGER_PERMISSIONS` in
+`users/groups.py` and re-run `seed_groups`.
+
+### Demo accounts
+
+`python manage.py seed_groups --demo` creates one staff manager (`manager@flamegrill.test`)
+and four customers (`rahim@`, `nabila@`, `sabbir@`, `chloe@example.com`) so both lists have
+rows to look at. They all share one password, `Demo#Grill77` (override with
+`--demo-password`), and the command prints a warning to delete them before the site is
+public. Re-running updates the names and group membership but never resets a password
+someone has already changed. The demo accounts are not created by a plain `seed_groups` run
+and are not part of the container start-up command.
+
+## Data model
+
+In the `foods` app (`foods/models.py`):
+
+- `Category` — name, slug, description, image, `is_active`, `sort_order`
+- `Food` — category, name, slug, description, price, image, prep time, `is_available`, `is_popular`
+- `Order` — short unique `reference`, optional `user`, `full_name`, `email`, `phone`,
+  `fulfillment_method` (delivery / takeaway / dine_in), `arrival_minutes`, `address`
+  (delivery only), `payment_method` (cash), `note`,
+  `status` (pending → confirmed → preparing → delivering → delivered / cancelled)
+- `OrderItem` — order, food, `food_name` and `unit_price` snapshots, quantity
+- `SiteSetting` — single row: `site_name`, `tagline`, `opening_hours`, `currency`
+
+`Order.user` points at `settings.AUTH_USER_MODEL`, so guest orders keep working when nobody
+is signed in (`SET_NULL`). The name, email and phone are copied onto the order at checkout,
+and a guest order now also leaves an account behind — see
+[Order emails](#order-emails-the-queue-and-retries).
+
+In the `users` app (`users/models.py`):
+
+- `User` — `AUTH_USER_MODEL`: unique lowercase `email` (the only identity), `full_name`,
+  `phone`, `is_active`, `is_staff`, `date_joined`; replaces the default user and `Profile`
+- `Customer`, `CustomerManager` — proxy models of `User` that only exist to give each group
+  its own admin list and its own `view_*` permission
+
+In the `notifications` app (`notifications/models.py`):
+
+- `EmailSetting` — single row: `mode` (console or actual SMTP), `from_address`, `host`, `port`,
+  `username`, `password`, `use_tls`, `use_ssl`
+- `Notification` — one row per message the site owes: `channel` (email today, SMS later),
+  `order` (empty for a password reset), `recipient`, `subject`, `body` (rendered when the message
+  is asked for), `status` (pending / sent /
+  failed), `attempts`, `max_attempts`, `last_error`, `next_attempt_at`, `sent_at`. It is both
+  the record of what was sent and the plan for what happens if it was not
+
+The cart lives in the session (`food_cart` key, `{food id: quantity}`). Sold-out dishes are
+dropped from the cart the next time it is read. Prices are stored as entered; there is no
+currency conversion.
+
+## Fulfillment and payment
+
+Checkout asks how the guest wants the food and collects the contact details — name, email
+address and phone — alongside it, and the form only keeps the fields that make sense for that
+choice (validated in `CheckoutForm.clean`, normalised so a takeaway order never stores an
+address):
+
+| Method | Required | Ignored | What the kitchen sees |
+| --- | --- | --- | --- |
+| Delivery | address | arrival time | rider route, pay cash on arrival |
+| Takeaway | `arrival_minutes` | address | packed and ready by `scheduled_arrival` |
+| Dine-in | `arrival_minutes` | address | table held for `scheduled_arrival` |
+
+`arrival_minutes` is how far ahead the guest is coming (10 minutes to 4 hours);
+`Order.scheduled_arrival` turns that into a local clock time for the kitchen, and the order
+page shows it ("Ready to collect in about 30 minutes, around 21:45").
+
+`payment_method` currently has one option, **Cash**, pre-selected from the model default and
+paid to the rider or at the counter — nothing is charged in-app. Adding another provider means
+one entry in `Order.PAYMENT_CHOICES`, and a real gateway means a new app rather than this
+field.
+
+The checkout form reveals the address or arrival block with a few lines of vanilla JS in the
+template's `scripts` block; without JavaScript both blocks stay visible and the server-side
+validation still rejects the wrong combination.
+
+## Site settings and currency
+
+Admin → *Site settings* controls the name, tagline and opening hours used in the header,
+hero, footer and page titles, plus the currency: `BDT` (৳) or `AUD` ($). The symbol comes
+from `SiteSetting.currency_symbol` via `foods/context_processors.py`, so switching it
+re-labels every price without a code change or restart. Default is `BDT` to match the
+seeded menu; switch to `AUD` for the Australian launch.
+
+`site_name` labels the admin panel too: `templates/admin/base_site.html` takes its header and
+its browser-tab suffix from the same `site_settings` the storefront reads, and puts the
+`static/images/logo.svg` mark to the left of the name — a 30px white chip, because the artwork is
+dark and the header bar is blue in the light theme and near-black in the dark one. So renaming the
+shop moves both halves at once and nothing says "Django administration" any more. The `|default:`
+on each one is the fallback for a row saved with an empty name, which lands on Django's own wording.
+The index page's own heading ("Site administration") is `admin.site.index_title`, a Python
+attribute rather than template data, and stays as it is.
+
+The same field also decides which mobile numbers the storefront accepts — see
+[Phone numbers follow the site's country](#phone-numbers-follow-the-sites-country).
+Mail has its own single row, *Email settings*, covered by
+[Order emails](#order-emails-the-queue-and-retries).
+
+## Order emails, the queue and retries
+
+A guest who orders leaves an email address behind, and the site now does two things with it.
+`User.objects.provision()` (`users/managers.py`) holds that address in an account carrying the
+name, phone and `customer` group — but with an unusable password, so nobody can sign in as them
+until they set one. The order points at that account, which is why the shopper's `My orders`
+list has today's order in it the first time they sign in.
+
+The confirmation email (`notifications/templates/notifications/order_confirmation.txt`) lists the
+dishes, the total, what the kitchen was told, a link to the order page and — only for an account
+still without a password — a link to set one. That link is Django's own reset machinery, built by
+`users/claims.py:claim_url`, so it expires after three days and stops working once used.
+`/accounts/password-reset/` starts the same process from the sign-in page for anyone who lost the
+email; the stock form is replaced by `PasswordResetRequestForm`, because Django's version
+deliberately ignores accounts with no password set and those are exactly the ones that need help.
+That form also replaces the way the message leaves: Django would have posted it inline in the
+request, which prints in the **web** log and leaves no trace in the ledger. Its `send_mail()`
+renders the same two templates and hands the result to `queue_password_reset()` instead, so a
+reset link is a `Notification` row like any other mail — visible under Admin → *Notifications*
+with no order against it, printed by the worker, retried by Beat. The token stays valid until the
+password actually changes, so a late retry still sends a link that works.
+
+A reset link in the ledger is a live login for up to three days, and the row's body is readable by
+anyone with admin access to the panel or to the database — the same kind of exposure as the SMTP
+password below. Purging sent rows, or blanking the body once a message goes out, is what closes it;
+neither is built, because the resend action needs the body to still be there.
+
+**Admin → *Email settings* decides where that mail goes.** The dropdown has two values:
+
+| Mode | What happens |
+| --- | --- |
+| Console (default) | the message is written to the worker log — nothing leaves the machine |
+| Actual | sent through the SMTP server named in the same row |
+
+Actual needs the from address, host, port, username, password and one of TLS (STARTTLS, port
+587) or SSL (implicit, port 465); `EmailSettingForm` refuses to save the row without them, and
+`notifications/backends.py:build_backend` falls back to the console with a warning rather than
+dialling a half-configured server. The password box is write-only — it never redisplays the
+stored value, an empty box on save means "keep what is there", and the page shows
+"Password in the database: Saved" instead. It is kept in plain text because the worker has to
+hand it to the server on every send; anyone with read access to the database can therefore read
+it, which is the trade the admin-editable design makes.
+
+`EMAIL_BACKEND` is `notifications.backends.SiteEmailBackend`, which reads the row at the moment
+mail leaves. Flipping the switch in the admin changes what the next message does, with no restart.
+Every message reaches it from the worker: order confirmations and password resets both travel as
+`Notification` rows, so the console output lands in one log instead of one in `web` and one in
+`worker`.
+
+**Nothing is sent until it is written down.** `flame_grill/celery.py` builds the Celery app from
+`CELERY_*` settings, and the queue works off the ledger rather than off a retry counter living
+inside a task:
+
+- checkout calls `queue_order_confirmation()` (`notifications/outbox.py`), which renders the
+  email, stores it as a `Notification` row, and hands that row to a worker once the transaction
+  commits — a worker starting a second early would send an order a rollback is about to erase
+- the forgotten-password form calls `queue_password_reset()`, the same two steps with no order on
+  the row; `record_message()` is where both of them write it down
+- rendering happens at checkout, so a message that only leaves two hours later still tells the
+  customer what they were told then; the row keeps the dishes, the total and the claim link
+- the worker first *claims* the row (`notifications/tasks.py:deliver_notification`): in one
+  locked transaction `attempts` goes up and `next_attempt_at` moves on by
+  `NOTIFICATION_RETRY_BASE_SECONDS`, doubled per attempt and capped by
+  `NOTIFICATION_RETRY_MAX_SECONDS`. That new deadline is also the lease — a second worker, or a
+  sweep arriving mid-send, finds the row not due yet and leaves it alone
+- the send then either marks the row `sent`, or records `last_error` and leaves it `pending` for
+  the next wait; once `attempts` reaches `max_attempts` it becomes `failed` and stops
+- Celery Beat runs `dispatch_due_notifications()` every `NOTIFICATION_RETRY_BASE_SECONDS` and
+  hands every row whose wait has run out back to a worker — fifty at a time, so an outage that
+  leaves a pile of overdue mail recovers in steps rather than in a burst
+- if redis is unreachable, the enqueue is logged and the send is attempted in the request
+  instead: losing a customer's order over a stopped broker would be the worse failure. The row
+  is written either way, so the sweep finishes whatever that attempt cannot
+
+So the waiting lives on the row and Beat only notices when a wait has run out — which is why a
+restart, or a worker that was simply not running, loses nothing. Under the old design the task
+retried itself with `self.retry`, and a queue that disappeared took the retry plan with it; a
+countdown longer than redis' one-hour `visibility_timeout` would also have been redelivered early.
+Neither applies now, because no message waits inside the broker.
+
+`docker compose -f docker-compose.dev.yml up -d worker beat` starts both halves, from
+`Dockerfile.worker` and `Dockerfile.beat` — the same code and settings as the web image, but
+running Celery instead of Gunicorn. Exactly one Beat: two would hand the same row over twice, and
+the claim would then throw the second one away. Console mode is what the log shows; switch to
+Actual in the admin to really send.
+
+**Admin → *Notifications* is the ledger**: what went out, what is waiting, what gave up and why
+(`last_error`). The *Put these back in the queue with a fresh set of attempts* action resets a
+failed row to pending with `attempts` at zero; it only makes rows due and lets the next sweep do
+the work, so it helps even while the broker is down.
+
+The broker is the `redis-server` container already on the `proxy` network, which other projects
+here also use. That is why this site works on a queue of its own (`CELERY_TASK_DEFAULT_QUEUE`)
+and starts with `--without-mingle`; a "Substantial drift from celery@…" line in the worker log
+comes from those neighbours' clocks, not from anything wrong here.
+
+SMS is not built yet, but its half of the plumbing is: a `Notification` row with `channel = sms`
+needs a sender in `notifications/sending.py:send_notification` and then gets the same attempts,
+waits, ledger and recovery as email does.
+
+## Docker + Traefik
+
+```bash
+docker compose -f docker-compose.dev.yml up --build -d
+```
+
+Requires an external Docker network named `proxy` with Traefik attached (the compose file
+declares it as `external: true`). The `web` service carries the router labels for
+`https://proto.cu.ac.bd/flameandgrill`, strips the `/flameandgrill` prefix before Django,
+and listens on container port 8000 (Gunicorn with `--reload`, source bind-mounted).
+
+`up -d` also starts `flameandgrill-worker` and `flameandgrill-beat`, built from `Dockerfile.worker`
+and `Dockerfile.beat`: same source, same `.env`, same database, but Celery processes with no ports
+and no Traefik labels. Beat waits for the web container to be healthy because it reads the same
+Django settings to know what is due. They need the `proxy` network because that is where
+`redis-server` lives. Stopping the worker only delays order emails — the rows pile up in the
+ledger and go out when it starts again, and checkout itself keeps working and sends them. See
+[Order emails](#order-emails-the-queue-and-retries).
+
+Because Traefik strips the prefix, the container runs with `SITE_PATH_PREFIX=/flameandgrill`
+so Django puts it back on generated URLs, redirects and static paths — otherwise add-to-cart
+and checkout would post outside the routed path. Requesting `/flameandgrill/` directly on
+the published container port returns 404 by design: only Traefik performs the strip, so
+Django expects to receive the already-stripped path.
+
+Uploads go to the named volume `flameandgrill-media` (`/app/media`); the image excludes
+`.env`, so configuration comes from `env_file`. The volume is mounted over the bind-mounted
+source tree, so files added through the admin live in Docker rather than in this folder —
+a `manage.py runserver` on the host sees an empty `media/` and shows the logo placeholder.
+
+Nothing in front of Django holds those files: Traefik only routes, and WhiteNoise only knows
+the static folder. So `flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto
+`django.views.static.serve` with `MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL`
+carries the routed prefix (`/flameandgrill/media/`) for the browser, while the URLconf matches
+the already-stripped `media/` — which is why the two live in separate settings.
+
+## Management commands
+
+`seed_menu` lives in the `foods` app; the other three live in `users` since the accounts moved.
+
+- `seed_menu` — idempotent (uses `update_or_create`) category and dish seeding
+- `seed_groups` — creates the `customer` and `customer manager` groups and their permissions;
+  `--make-manager EMAIL` (repeatable) puts an existing account in the menu-only manager group
+  and sets `is_staff`; `--demo` also creates the throwaway accounts described above
+- `create_super_admin` — creates or promotes a staff/superuser with email, full name and
+  phone. Flags: `--email --full-name --phone --password [--update]`; prompts
+  for anything missing. Enforces the project's password validators.
+- `set_admin_password IDENTIFIER` — puts a new password on an existing superuser, found by its
+  email address or its mobile number. `python manage.py set_admin_password 01799887766`, or
+  `--password` for a non-interactive run; without it the command prompts twice so the value stays
+  out of the shell history and the process list. The number is matched the way sign-in matches it,
+  so `+880 1799 887766` finds an account saved as `01799887766`. It stops at accounts that are not
+  superusers (pointing at `create_super_admin --update`), says so when several share one number and
+  changes the lowest id, and after saving warns if `is_staff` or `is_active` would still keep the
+  person out of the panel. It also gives a password to an account that had an unusable one.
+
+## Existing databases
+
+The `users` app was extracted after the site already had data, so a database migrated
+before it existed needs one manual step **before** any `migrate` or `makemigrations` runs:
+
+```sql
+INSERT INTO django_migrations (app, name, applied) VALUES ('users', '0001_initial', now());
+```
+
+Without it every management command that touches migrations fails with
+`InconsistentMigrationHistory: Migration admin.0001_initial is applied before its dependency
+users.0001_initial`. That check compares the applied-migrations table against the dependency
+graph and has no bypass switch, and `admin.0001_initial` — which creates `LogEntry`, whose
+`user` foreign key points at `AUTH_USER_MODEL` — resolves that swappable dependency to
+`users`'s *first* migration. Recording the row is honest bookkeeping, not a hack: no DDL is
+outstanding, because `users.0001_initial` only *declares* the model and
+`foods.0006_accounts_app` then renames the existing tables onto it.
+
+So the upgrade sequence is: point `AUTH_USER_MODEL` at `users.User`, run the `INSERT` above,
+then `python manage.py migrate`. `foods/migrations/0006_accounts_app.py` renames
+`foods_user`, `foods_user_groups` and `foods_user_user_permissions` to the `users_*` names
+and moves the `foods.user` content type row to `users.user`, so permission rows survive
+untouched. Renaming rather than copying keeps primary keys, password hashes, group
+memberships, sequences and every referencing foreign key exactly as they were — the `ALTER
+TABLE … RENAME` path was chosen over copy-and-retarget for that reason, and `migrate foods
+0005` reverses it. A brand-new database skips all of this: `users.0001_initial` creates the
+tables, and `foods.0006_accounts_app` no-ops because there is no `foods_user` to rename.
+
+## Notes
+
+- Product photos are uploaded to `MEDIA_ROOT` (`media/`) and served back through the `media/`
+  route in `flame_grill/urls.py`; dish cards fall back to the logo artwork in
+  `static/images/logo.svg` when a dish has no image. The admin dish list shows the same
+  picture as a 46px `Photo` column (`FoodAdmin.thumb`), sized by the CSS in
+  `templates/admin/base_site.html`. Nothing resizes the upload — every view asks for the
+  original file — so a batch of phone-camera photos makes that list heavy; thumbnailing is
+  the first thing to add if the menu grows.
+- `staticfiles/` is only needed when `DEBUG=false` with whitenoise manifest storage.
+- `users.User` is created in `users/migrations/0001_initial.py`, not a later one, for the
+  same `admin.LogEntry` reason as above; `foods/migrations/0001_initial.py` therefore
+  depends on it.
+- Earlier swaps still live in the history: `foods/migrations/0005_custom_user.py` moved the
+  accounts out of Django's default `auth_user` + `foods_profile` onto a custom model
+  (hashes, names, phones, staff flags and group memberships included) and dropped the
+  retired tables; `0006` then moved them again, into their own app.
+- No automated tests yet; `foods/tests.py` is the untouched scaffold.

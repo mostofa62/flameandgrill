@@ -1,0 +1,69 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_settings.site_name|default:site_title }}{% endblock %}
+
+{% block branding %}
+{# The same row the storefront header reads, so the panel is named after the shop it belongs to. #}
+<h1 id="site-name">
+  <a class="admin-brand" href="{% url 'admin:index' %}">
+    <img src="{% static 'images/logo.svg' %}" alt="" class="admin-brand-logo">
+    <span>{{ site_settings.site_name|default:site_header }}</span>
+  </a>
+</h1>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block nav-global %}{% endblock %}
+
+{% block extrahead %}
+  <link rel="stylesheet" href="{% static 'css/password-toggle.css' %}">
+  <script src="{% static 'js/password-toggle.js' %}" defer></script>
+  <style>
+    /* The shared toggle sheet takes its colours from admin theme variables, so the eye
+       icon follows the light and dark themes like the rest of the panel. */
+    :root {
+      --password-toggle-color: var(--body-quiet-color);
+      --password-toggle-hover: var(--link-fg);
+    }
+
+    /* Dish photos in the change lists. The uploaded files are square crops, so cover fills
+       the box; the logo placeholder keeps its own shape instead of being sliced. */
+    .dish-thumb {
+      display: block;
+      box-sizing: border-box;
+      width: 46px;
+      height: 46px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--haircolor, #e2e2e2);
+      background: var(--body-bg, #fff);
+    }
+
+    .dish-thumb-placeholder {
+      object-fit: contain;
+      padding: 6px;
+      opacity: 0.5;
+    }
+
+    /* The shop's own mark beside the name in the header bar. The white chip is fixed rather
+       than themed: the artwork is dark, and the header is blue in the light theme and near
+       black in the dark one, so it needs the same backing in both. */
+    #branding .admin-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    #branding .admin-brand-logo {
+      width: 30px;
+      height: 30px;
+      padding: 2px;
+      border-radius: 50%;
+      background: #fff;
+      object-fit: contain;
+    }
+  </style>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}{{ category.name }} · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>{{ category.name }}</h1>
+  <p>{{ category.description }}</p>
+</section>
+
+{% if foods %}
+  <div class="food-grid">
+    {% for food in foods %}
+      {% include "foods/_food_card.html" with food=food %}
+    {% endfor %}
+  </div>
+{% else %}
+  <p class="empty-state">
+    {% if search %}Nothing in {{ category.name }} matches “{{ search }}”.{% else %}This section is empty for now.{% endif %}
+    <a href="{% url 'foods:home' %}">Back to the full menu</a>
+  </p>
+{% endif %}
+{% endblock %}

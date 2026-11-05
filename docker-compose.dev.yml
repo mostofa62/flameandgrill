@@ -1,0 +1,118 @@
+name: flameandgrill
+
+services:
+  web:
+    build: .
+    image: flameandgrill-web:dev
+    container_name: flameandgrill-web
+    restart: unless-stopped
+    # Host Postgres: POSTGRES_HOST in .env is host.docker.internal, which only resolves
+    # from inside a container. DB_HOST in .env points at localhost for bare host runs,
+    # so override it here for the container.
+    environment:
+      DB_HOST: host.docker.internal
+      SITE_PATH_PREFIX: /flameandgrill
+      ALLOWED_HOSTS: proto.cu.ac.bd,localhost,127.0.0.1,web
+      CSRF_TRUSTED_ORIGINS: https://proto.cu.ac.bd
+      DEBUG: "true"
+    env_file:
+      - .env
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py seed_menu
+      && python manage.py seed_groups
+      && gunicorn flame_grill.wsgi:application --bind 0.0.0.0:8000 --workers 2 --reload --access-logfile -"
+    volumes:
+      - ./:/app
+      - flameandgrill-media:/app/media
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - proxy
+    labels:
+      - "traefik.enable=true"
+
+      - "traefik.http.routers.flameandgrill.rule=Host(`proto.cu.ac.bd`) && PathPrefix(`/flameandgrill`)"
+      - "traefik.http.routers.flameandgrill.entrypoints=websecure"
+      - "traefik.http.routers.flameandgrill.tls=true"
+      - "traefik.http.routers.flameandgrill.tls.certresolver=letsencrypt"
+
+      - "traefik.http.middlewares.flameandgrill-strip.stripprefix.prefixes=/flameandgrill"
+      - "traefik.http.routers.flameandgrill.middlewares=flameandgrill-strip"
+
+      - "traefik.http.services.flameandgrill.loadbalancer.server.port=8000"
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: flameandgrill-worker:dev
+    container_name: flameandgrill-worker
+    restart: unless-stopped
+    environment:
+      DB_HOST: host.docker.internal
+      SITE_PATH_PREFIX: /flameandgrill
+      ALLOWED_HOSTS: proto.cu.ac.bd,localhost,127.0.0.1,web
+      CSRF_TRUSTED_ORIGINS: https://proto.cu.ac.bd
+      DEBUG: "true"
+    env_file:
+      - .env
+    # The broker is the redis-server container already on the proxy network (CELERY_BROKER_URL
+    # in .env), shared with the other projects here, so this site works on its own queue and
+    # skips mingle, which would otherwise trade task state with their workers at startup.
+    command: >
+      sh -c "celery -A flame_grill worker --loglevel=info -Q flameandgrill --without-mingle"
+    volumes:
+      - ./:/app
+      - flameandgrill-media:/app/media
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - proxy
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.beat
+    image: flameandgrill-beat:dev
+    container_name: flameandgrill-beat
+    restart: unless-stopped
+    environment:
+      DB_HOST: host.docker.internal
+      SITE_PATH_PREFIX: /flameandgrill
+      ALLOWED_HOSTS: proto.cu.ac.bd,localhost,127.0.0.1,web
+      CSRF_TRUSTED_ORIGINS: https://proto.cu.ac.bd
+      DEBUG: "true"
+    env_file:
+      - .env
+    # Exactly one of these for the whole site: two would hand the same row to the workers
+    # twice. The claim in the task makes that harmless rather than duplicated, but the queue
+    # would still fill with work that goes nowhere.
+    command: >
+      sh -c "celery -A flame_grill beat --loglevel=info --schedule=/tmp/celerybeat-schedule"
+    volumes:
+      - ./:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - proxy
+    depends_on:
+      web:
+        condition: service_healthy
+      worker:
+        condition: service_started
+
+volumes:
+  flameandgrill-media:
+
+networks:
+  proxy:
+    name: proxy
+    external: true

@@ -1,0 +1,72 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ site_settings.site_name }}{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'images/logo.svg' %}">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <link rel="stylesheet" href="{% static 'css/password-toggle.css' %}">
+  <script src="{% static 'js/password-toggle.js' %}" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-top">
+    <a class="brand" href="{% url 'foods:home' %}">
+      <img src="{% static 'images/logo.svg' %}" alt="{{ site_settings.site_name }} logo" class="brand-logo">
+      <span class="brand-name">{{ site_settings.site_name }}</span>
+    </a>
+
+    <form class="search-form" action="{% url 'foods:home' %}" method="get">
+      <input type="search" name="q" value="{{ search|default:'' }}" placeholder="Search dishes…" aria-label="Search dishes">
+      <button type="submit">Search</button>
+    </form>
+
+    <nav class="account-nav">
+      <a href="{% url 'foods:cart_detail' %}" class="cart-pill">
+        Cart<span class="cart-badge">{{ cart_count }}</span>
+      </a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'foods:my_orders' %}">My orders</a>
+        <form method="post" action="{% url 'accounts:logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="link-button">{% firstof user.full_name user.email %}</button>
+        </form>
+      {% else %}
+        <a href="{% url 'accounts:login' %}">Sign in</a>
+        <a href="{% url 'accounts:register' %}" class="button button-ghost">Register</a>
+      {% endif %}
+    </nav>
+  </div>
+
+  <nav class="category-strip">
+    <div class="container">
+      <a href="{% url 'foods:home' %}">All dishes</a>
+      {% for category in menu_categories %}
+        <a href="{{ category.get_absolute_url }}">{{ category.name }}</a>
+      {% endfor %}
+    </div>
+  </nav>
+</header>
+
+<main class="container site-main">
+  {% if messages %}
+    <ul class="messages">
+      {% for message in messages %}
+        <li class="message message-{{ message.tags }}">{{ message }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <img src="{% static 'images/logo.svg' %}" alt="" class="footer-logo">
+    <p>{{ site_settings.tagline }}</p>
+    <p class="fineprint">Hours: {{ site_settings.opening_hours }} · Cash on delivery and card at door.</p>
+  </div>
+</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

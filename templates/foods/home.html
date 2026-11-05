@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Menu · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <h1>{{ site_settings.tagline }}</h1>
+    <p>Pick your plates, fill the cart and check out in seconds — no account needed.</p>
+    <a class="button button-primary" href="#menu">Browse the menu</a>
+  </div>
+  <img src="{% static 'images/logo.svg' %}" alt="{{ site_settings.site_name }} logo" class="hero-logo">
+</section>
+
+{% if popular and not search %}
+  <section class="menu-section">
+    <h2 class="section-title">Most ordered</h2>
+    <div class="food-grid">
+      {% for food in popular %}
+        {% include "foods/_food_card.html" with food=food %}
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<section class="menu-section" id="menu">
+  <h2 class="section-title">
+    {% if search %}Results for “{{ search }}”{% else %}Our menu{% endif %}
+  </h2>
+
+  {% for category in categories %}
+    {% if category.available_foods %}
+      <div class="category-block">
+        <div class="category-block-head">
+          <h3><a href="{{ category.get_absolute_url }}">{{ category.name }}</a></h3>
+          <p>{{ category.description }}</p>
+        </div>
+        <div class="food-grid">
+          {% for food in category.available_foods %}
+            {% include "foods/_food_card.html" with food=food %}
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  {% empty %}
+    <p class="empty-state">No dishes match your search yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}
