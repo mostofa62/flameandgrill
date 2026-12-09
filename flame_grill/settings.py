@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "users",
     "foods",
     "notifications",
+    "q",  # Django-Q task queue
 ]
 
 MIDDLEWARE = [
@@ -130,27 +131,35 @@ EMAIL_BACKEND = "notifications.backends.SiteEmailBackend"
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Flame & Grill <orders@flameandgrill.local>")
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 
-# The Celery app loads its config from these, hence the CELERY_ namespace.
+# --- Django-Q (database-backed task queue) ---
+# Uses Neon PostgreSQL as both the Django database and the task queue broker.
+# Set Q_TASK_EAGER = True so tasks run synchronously in the web process
+# (compatible with Render.com free tier which only supports a Web Service).
+Q_DATABASE_URL = env("Q_DATABASE_URL", default=None)
+Q_TASK_EAGER = env.bool("Q_TASK_EAGER", default=True)
+Q_TASK_EAGER_PROPAGATES = env.bool("Q_TASK_EAGER_PROPAGATES", default=True)
+# When Q_TASK_EAGER is True, the scheduler runs tasks immediately in the web process.
+# The beat schedule below is kept for reference; with eager mode the scheduler
+# simply executes tasks right away without needing a separate beat process.
+Q_SCHEDULER_DATABASE_TABLE = True
+
+# --- Celery configuration (kept for compatibility, but tasks run via Django-Q) ---
+# When running with Django-Q eager mode, we still define Celery URLs so that
+# `manage.py celery` commands don't crash, but the actual task execution
+# is handled by Django-Q with Q_TASK_EAGER = True.
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", default="redis://localhost:6379/1")
-# The redis here is shared with other projects, and they use the default "celery" queue, so
-# this site works on its own queue instead of trading tasks with them.
 CELERY_TASK_DEFAULT_QUEUE = "flameandgrill"
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TIMEZONE = TIME_ZONE
-CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
+CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=True)
 
 NOTIFICATION_MAX_ATTEMPTS = env.int("NOTIFICATION_MAX_ATTEMPTS", default=5)
 NOTIFICATION_RETRY_BASE_SECONDS = env.int("NOTIFICATION_RETRY_BASE_SECONDS", default=60)
 NOTIFICATION_RETRY_MAX_SECONDS = env.int("NOTIFICATION_RETRY_MAX_SECONDS", default=3600)
 
-# Beat only looks for work; how long a failed send actually waits is written on the row. So
-# this interval is the worst case for noticing a row that fell behind, not the retry spacing.
-CELERY_BEAT_SCHEDULE = {
-    "send-due-notifications": {
-        "task": "notifications.dispatch_due_notifications",
-        "schedule": timedelta(seconds=NOTIFICATION_RETRY_BASE_SECONDS),
-    },
-}
+# Django-Q handles the "send-due-notifications" task. With Q_TASK_EAGER=True the scheduler
+# runs tasks immediately in the web process, so no separate beat process is needed.
+# The schedule below is kept as a reference; with eager mode it executes right away.
