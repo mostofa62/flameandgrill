@@ -3,7 +3,10 @@ from django.contrib import admin
 from django.urls import include, path
 from django.views.static import serve
 
+from users.admin_tools import seed_tools
+
 urlpatterns = [
+    path("admin/seed-tools/", admin.site.admin_view(seed_tools), name="admin_seed_tools"),
     path("admin/", admin.site.urls),
     path("accounts/", include(("users.urls", "accounts"), namespace="accounts")),
     path("", include("foods.urls")),

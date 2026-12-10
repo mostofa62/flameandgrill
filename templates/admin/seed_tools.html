@@ -1,0 +1,71 @@
+﻿{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo; Seed initial data
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <div class="module" style="max-width: 900px;">
+    <h2>Run initial seed commands</h2>
+    <p style="padding: 10px 12px; margin: 0;">
+      This runs the existing Django management commands from the admin panel.
+      Only superusers can access this page. Commands are run one at a time.
+    </p>
+    <p style="padding: 0 12px 10px; margin: 0; color: var(--body-quiet-color);">
+      Production note: <strong>Seed groups</strong> is safe to re-run. <strong>Seed menu</strong> is safe for the
+      initial load, but re-running it resets seeded dish fields (price, description, availability, popular, prep time)
+      to the seed values. It does not delete custom items and does not touch images. Demo accounts are not created here.
+    </p>
+
+    <div style="padding: 0 12px 16px; display: grid; gap: 14px;">
+      {% for key, action in seed_actions.items %}
+        <div style="border: 1px solid var(--hairline-color); border-radius: 6px; padding: 12px; background: var(--body-bg);">
+          <h3 style="margin: 0 0 6px;">{{ action.label }}</h3>
+          <p style="margin: 0 0 10px; color: var(--body-quiet-color);">{{ action.description }}</p>
+          <form method="post" style="margin: 0;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="{{ key }}">
+            <button type="submit" class="button default" onclick="return confirm('Run {{ action.label }} now?');">
+              Run {{ action.label }}
+            </button>
+          </form>
+        </div>
+      {% endfor %}
+
+      <div style="border: 1px solid var(--hairline-color); border-radius: 6px; padding: 12px; background: var(--darkened-bg);">
+        <h3 style="margin: 0 0 6px;">Run both (recommended for first setup)</h3>
+        <p style="margin: 0 0 10px; color: var(--body-quiet-color);">Runs <code>seed_groups</code> first, then <code>seed_menu</code>.</p>
+        <form method="post" style="margin: 0;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="all">
+          <button type="submit" class="button" onclick="return confirm('Run seed_groups and then seed_menu now?');">
+            Run both
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  {% if outputs %}
+    <div class="module" style="max-width: 900px; margin-top: 16px;">
+      <h2>Last run output</h2>
+      <div style="padding: 12px;">
+        {% for item in outputs %}
+          <div style="margin-bottom: 12px;">
+            <strong>{{ item.command }}</strong>
+            <span style="color: {% if item.ok %}var(--message-success-icon, #2e7d32){% else %}var(--error-fg, #ba2121){% endif %};">
+              {% if item.ok %}(ok){% else %}(failed){% endif %}
+            </span>
+            <pre style="margin: 6px 0 0; padding: 10px; background: var(--darkened-bg); border: 1px solid var(--hairline-color); overflow: auto;">{{ item.output }}</pre>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
