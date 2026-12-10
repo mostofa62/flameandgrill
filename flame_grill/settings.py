@@ -228,3 +228,8 @@ SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=0)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
 SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 X_FRAME_OPTIONS = "DENY"
+
+# Optional one-time protection for /accounts/setup/. When set, the setup page requires
+# ?token=... (or the same value in the form). Leave empty to allow first-run setup with
+# no shell; the page still locks itself after the first superuser exists.
+ADMIN_SETUP_TOKEN = env("ADMIN_SETUP_TOKEN", default="")

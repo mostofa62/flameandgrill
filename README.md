@@ -583,9 +583,10 @@ If the Web Service was created by hand, set its **Start Command** to `bash start
 environment variables listed in the guide; `render.yaml` is not applied to existing manual services.
 
 The free plan has no Render Shell and blocks outbound SMTP ports `465`/`587`: create the first
-admin at `/accounts/setup/` (available only until the first superuser exists), or run
-`create_super_admin` from your machine against the Neon `DATABASE_URL`. Keep **Email settings** on
-Console (or add an HTTPS email-provider backend) until the web service is upgraded.
+admin at `/accounts/setup/` (only until the first superuser exists; optionally protect it with
+`ADMIN_SETUP_TOKEN`), or run `create_super_admin` from your machine against the Neon `DATABASE_URL`.
+Keep **Email settings** on Console (or add an HTTPS email-provider backend) until the web service is
+upgraded.
 
 WhiteNoise serves the collected static files. Uploaded media goes to `MEDIA_ROOT`
 (`media/`), which is ephemeral on Render — move it to object storage before relying on admin

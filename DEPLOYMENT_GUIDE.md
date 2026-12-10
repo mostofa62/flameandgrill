@@ -110,8 +110,10 @@ Set these in the Render dashboard (or let `render.yaml` prompt for them).
 
 - **No Render Shell or one-off jobs.** For the first admin account, open
   `https://<your-service>.onrender.com/accounts/setup/` after the first successful deploy and
-  create it there. This page is available only until the first superuser exists, then it locks
-  itself and redirects to sign-in. As a fallback you can still run
+  create it there. The page works only when **no superuser exists yet**; once the first superuser
+  is created it locks and redirects to sign-in (and the login-page link disappears). To protect the
+  brief first-deploy window on a public URL, set `ADMIN_SETUP_TOKEN` in Render and open
+  `/accounts/setup/?token=YOUR_VALUE`. As a fallback you can still run
   `python manage.py create_super_admin ...` from your own machine with `DATABASE_URL` pointing at
   Neon.
 - **No outbound SMTP.** Render blocks ports `25`, `465` and `587` on free web services, so
@@ -295,8 +297,9 @@ own service:
 
 1. Open the Render URL. The menu should load and static CSS/images should appear.
 2. Create the first admin account. On the free plan there is no Render Shell, so use
-   `https://<your-service>.onrender.com/accounts/setup/` (also linked from the sign-in page on a
-   fresh deploy). The page works only until the first superuser exists. If you prefer the command
+   `https://<your-service>.onrender.com/accounts/setup/`. If you set `ADMIN_SETUP_TOKEN`, use
+   `/accounts/setup/?token=YOUR_VALUE` (the public login link is hidden in that mode). The page
+   works only until the first superuser exists, then it locks itself. If you prefer the command
    line, run `python manage.py create_super_admin ...` locally with `DATABASE_URL` pointing at Neon.
 3. Place a test order. Check:
    - **Admin → Notifications** shows a row.

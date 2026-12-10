@@ -1,8 +1,11 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.shortcuts import redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
 
 from foods.models import Order, SiteSetting
 
@@ -27,11 +30,13 @@ def register(request):
     return render(request, "registration/register.html", {"form": form})
 
 
+@never_cache
+@require_http_methods(["GET", "POST"])
 def setup_admin(request):
     """Create the first superuser from the browser when no shell is available.
 
-    This only works before any superuser exists. Once one exists, the page disappears.
-    That makes it safe on a deployed Render free service where there is no shell access.
+    This only works before any superuser exists. Once one exists, the page locks.
+    If ADMIN_SETUP_TOKEN is set, the request must include the same token.
     """
     User = get_user_model()
     if User.objects.filter(is_superuser=True).exists():
@@ -41,17 +46,33 @@ def setup_admin(request):
     if request.user.is_authenticated:
         return redirect("foods:home")
 
+    required_token = (getattr(settings, "ADMIN_SETUP_TOKEN", "") or "").strip()
+    supplied_token = (request.POST.get("setup_token") or request.GET.get("token") or "").strip()
+    token_ok = (not required_token) or (supplied_token == required_token)
+
     form = SetupSuperUserForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            if User.objects.filter(is_superuser=True).exists():
-                messages.info(request, "An admin account already exists. Sign in instead.")
-                return redirect("accounts:login")
-            user = form.save()
-        login(request, user, backend="users.backends.EmailOrPhoneBackend")
-        messages.success(request, f"Admin account created. Welcome, {user.get_short_name()}.")
-        return redirect("/admin/")
-    return render(request, "registration/setup_admin.html", {"form": form})
+        if not token_ok:
+            form.add_error(None, "The setup token is missing or incorrect.")
+        else:
+            with transaction.atomic():
+                if User.objects.filter(is_superuser=True).exists():
+                    messages.info(request, "An admin account already exists. Sign in instead.")
+                    return redirect("accounts:login")
+                user = form.save()
+            login(request, user, backend="users.backends.EmailOrPhoneBackend")
+            messages.success(request, f"Admin account created. Welcome, {user.get_short_name()}.")
+            return redirect("/admin/")
+    return render(
+        request,
+        "registration/setup_admin.html",
+        {
+            "form": form,
+            "setup_token_required": bool(required_token),
+            "setup_token_value": supplied_token if required_token else "",
+            "setup_token_ok": token_ok,
+        },
+    )
 
 
 @login_required

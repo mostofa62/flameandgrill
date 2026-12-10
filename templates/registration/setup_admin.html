@@ -5,10 +5,16 @@
 {% block content %}
 <div class="auth-card">
   <h1>Create first admin</h1>
-  <p class="muted">This page is only available before the first admin account exists. After that, use the normal admin login.</p>
+  <p class="muted">This page is only available before the first admin account exists. After that, it locks and only normal sign-in works.</p>
   <p class="muted">Use a real email address and a strong password. This account will have full admin access.</p>
-  <form method="post" action="{% url 'accounts:setup_admin' %}">
+  {% if setup_token_required and not setup_token_ok %}
+    <p class="field-error">A setup token is required. Open this page using the full setup link that includes your token.</p>
+  {% endif %}
+  <form method="post" action="{% url 'accounts:setup_admin' %}{% if setup_token_value %}?token={{ setup_token_value|urlencode }}{% endif %}">
     {% csrf_token %}
+    {% if setup_token_required %}
+      <input type="hidden" name="setup_token" value="{{ setup_token_value }}">
+    {% endif %}
     {% for field in form %}
       <div class="field">
         <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
