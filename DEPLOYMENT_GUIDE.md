@@ -13,7 +13,7 @@ so no Redis server is required.
 | Database | Neon PostgreSQL, supplied through `DATABASE_URL` |
 | Background tasks | **Django-Q** (`django_q` app, ORM broker, tasks stored in PostgreSQL) |
 | Queue worker | `start.sh` runs `python manage.py qcluster` inside the Web Service on the free plan; a separate Background Worker on paid plans |
-| Scheduled retry sweep | Django-Q's scheduler inside `qcluster`; schedule created by migration |
+| Scheduled jobs | Django-Q's scheduler inside `qcluster`: the once-a-minute retry sweep and the periodic (hourly by default) task-log cleanup, both created by migration |
 
 There is **no Celery, no Redis server, and no Docker** in this deployment. Django-Q still installs
 the `redis` Python client transitively (it is declared by the package), but the project never
@@ -43,7 +43,8 @@ the Blueprint steps and follow
 
 If you would rather not bundle `qcluster` at all, set `Q_CLUSTER_SYNC=true` instead: tasks run
 inside the request, but there is no scheduler, so retry overdue rows with
-`python manage.py dispatch_notifications` manually or from an external cron.
+`python manage.py dispatch_notifications` and trim Django-Q's task log with
+`python manage.py purge_q_tasks` manually or from an external cron.
 
 ### B. Paid — Web Service + Background Worker
 
@@ -68,8 +69,11 @@ inside the request, but there is no scheduler, so retry overdue rows with
 | `flame_grill/settings.py` | `DATABASE_URL` handling, `Q_CLUSTER`, logging, security, WhiteNoise |
 | `notifications/tasks.py` | Plain Django-Q task functions (`deliver_notification`, `dispatch_due_notifications`) |
 | `notifications/outbox.py` | Writes the `Notification` row and calls `async_task(...)` |
+| `notifications/maintenance.py` | Deletes finished Django-Q task-log rows by age |
 | `notifications/migrations/0003_schedule_notification_sweep.py` | Creates the recurring sweep schedule |
+| `notifications/migrations/0004_schedule_task_cleanup.py` | Creates the recurring task-log cleanup schedule |
 | `notifications/management/commands/dispatch_notifications.py` | Manual sweep when no scheduler is running |
+| `notifications/management/commands/purge_q_tasks.py` | Manual Django-Q task-log cleanup |
 
 ## Environment variables
 
@@ -96,6 +100,9 @@ Set these in the Render dashboard (or let `render.yaml` prompt for them).
 | `WEB_CONCURRENCY` | Gunicorn workers started by `start.sh`; `1` on the free plan, `2`+ when memory allows |
 | `PYTHONUNBUFFERED` | `1` so `qcluster` and Gunicorn logs reach Render without buffering |
 | `DB_CONN_MAX_AGE` | `600` (set `0` if Neon closes idle connections aggressively) |
+| `Q_TASK_SUCCESS_RETENTION_HOURS` | Hours of successful Django-Q task rows to keep; default `24` |
+| `Q_TASK_FAILURE_RETENTION_HOURS` | Hours of failed Django-Q task rows to keep; default `168` (7 days) |
+| `Q_TASK_CLEANUP_INTERVAL_HOURS` | Hours between task-log cleanups; default `1`. Read once when migration `0004` seeds the schedule — afterwards change it under Admin → Scheduled tasks (`24` = daily) |
 | `DJANGO_LOG_LEVEL` | `INFO` |
 
 ### Do not set
@@ -260,10 +267,19 @@ own service:
 ## Migrations
 
 - `python manage.py migrate --noinput` runs in the web build command.
-- This creates the Django tables, the Django-Q tables (`django_q_*`), and the recurring sweep
-  schedule named **Notification retry sweep**.
-- The schedule is editable in **Admin → Scheduled tasks**. It runs every minute; the per-row
-  `next_attempt_at` still decides when a failed message is actually due.
+- This creates the Django tables, the Django-Q tables (`django_q_*`), and two recurring
+  schedules: **Notification retry sweep** (every minute) and **Django-Q task log cleanup**
+  (every `Q_TASK_CLEANUP_INTERVAL_HOURS` hours, default hourly; first run at the next full hour).
+- Both schedules are editable in **Admin → Scheduled tasks**. The retry sweep runs every minute;
+  the per-row `next_attempt_at` still decides when a failed message is actually due. The cleanup
+  is one scheduled task per run (never one task per deleted row) and deletes, in batches of
+  1,000, finished Django-Q task rows older than `Q_TASK_SUCCESS_RETENTION_HOURS` and
+  `Q_TASK_FAILURE_RETENTION_HOURS` — a rolling window, so each run removes the next slice as
+  rows age past the cutoff. `Q_TASK_CLEANUP_INTERVAL_HOURS` is read only when the schedule is
+  first seeded by migration `0004`; after that, edit the schedule row itself (e.g. Daily with
+  next run at 03:00) if a late-night cleanup is preferred — redeploys will not overwrite it.
+  Runs missed while the free service sleeps collapse into a single run on wake.
+  `python manage.py purge_q_tasks` does the same cleanup by hand.
 
 ## Static files and uploads
 
@@ -306,8 +322,9 @@ own service:
    - The Render log contains both Gunicorn request lines and Django-Q `[Q]` lines, and the row
      moves to `sent` (or `failed` with `last_error`).
    - In paid mode, the Background Worker log shows the task instead.
-4. Check **Admin → Scheduled tasks** for the **Notification retry sweep** row. The scheduler is
-   inside `qcluster`, so it runs whenever `start.sh` is keeping `qcluster` alive.
+4. Check **Admin → Scheduled tasks** for the **Notification retry sweep** and
+   **Django-Q task log cleanup** rows. The scheduler is inside `qcluster`, so they run whenever
+   `start.sh` is keeping `qcluster` alive.
 5. To test the retry sweep manually, run `python manage.py dispatch_notifications` from your
    machine with `DATABASE_URL` pointing at Neon. On the free plan the bundled scheduler normally
    handles it; there is no Render Shell to run it in.

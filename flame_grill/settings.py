@@ -192,6 +192,18 @@ Q_CLUSTER = {
     "label": "Django Q",
 }
 
+# Django-Q keeps a row for every finished task (Admin -> Successful tasks / Failed tasks).
+# `save_limit` only trims successful rows by count and never trims failed ones, so a periodic
+# schedule (notifications.maintenance.purge_finished_tasks) deletes them by age instead.
+# Failures default to a longer window because they are the ones worth reading after the fact.
+Q_TASK_SUCCESS_RETENTION_HOURS = env.int("Q_TASK_SUCCESS_RETENTION_HOURS", default=24)
+Q_TASK_FAILURE_RETENTION_HOURS = env.int("Q_TASK_FAILURE_RETENTION_HOURS", default=168)
+# How often that cleanup runs. Migration 0004 reads this once, when it seeds the schedule row;
+# afterwards the row itself (Admin -> Scheduled tasks) is the source of truth, so admin edits
+# are not clobbered on redeploy. Use 24 for a once-a-day (e.g. late-night) cleanup. Clamped to
+# at least 1 hour so a stray 0 cannot turn it into a every-minute queued task on the free plan.
+Q_TASK_CLEANUP_INTERVAL_HOURS = max(1, env.int("Q_TASK_CLEANUP_INTERVAL_HOURS", default=1))
+
 NOTIFICATION_MAX_ATTEMPTS = env.int("NOTIFICATION_MAX_ATTEMPTS", default=5)
 NOTIFICATION_RETRY_BASE_SECONDS = env.int("NOTIFICATION_RETRY_BASE_SECONDS", default=60)
 NOTIFICATION_RETRY_MAX_SECONDS = env.int("NOTIFICATION_RETRY_MAX_SECONDS", default=3600)
