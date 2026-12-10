@@ -1,11 +1,12 @@
 from django.contrib import messages
-from django.contrib.auth import login, update_session_auth_hash
+from django.contrib.auth import get_user_model, login, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.shortcuts import redirect, render
 
 from foods.models import Order, SiteSetting
 
-from .forms import ProfileForm, RegisterForm, StorefrontPasswordChangeForm
+from .forms import ProfileForm, RegisterForm, SetupSuperUserForm, StorefrontPasswordChangeForm
 from .groups import make_customer
 from .models import OtpChallenge, OtpSetting
 from .otp import send_change_password_code
@@ -24,6 +25,33 @@ def register(request):
         )
         return redirect("foods:home")
     return render(request, "registration/register.html", {"form": form})
+
+
+def setup_admin(request):
+    """Create the first superuser from the browser when no shell is available.
+
+    This only works before any superuser exists. Once one exists, the page disappears.
+    That makes it safe on a deployed Render free service where there is no shell access.
+    """
+    User = get_user_model()
+    if User.objects.filter(is_superuser=True).exists():
+        messages.info(request, "An admin account already exists. Sign in instead.")
+        return redirect("accounts:login")
+
+    if request.user.is_authenticated:
+        return redirect("foods:home")
+
+    form = SetupSuperUserForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            if User.objects.filter(is_superuser=True).exists():
+                messages.info(request, "An admin account already exists. Sign in instead.")
+                return redirect("accounts:login")
+            user = form.save()
+        login(request, user, backend="users.backends.EmailOrPhoneBackend")
+        messages.success(request, f"Admin account created. Welcome, {user.get_short_name()}.")
+        return redirect("/admin/")
+    return render(request, "registration/setup_admin.html", {"form": form})
 
 
 @login_required

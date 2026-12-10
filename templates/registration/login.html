@@ -23,5 +23,8 @@
   </form>
   <p class="auth-alt">Forgotten it? <a href="{% url 'accounts:password_reset' %}">Request a new password</a></p>
   <p class="auth-alt">New here? <a href="{% url 'accounts:register' %}">Create an account</a></p>
+  {% if setup_required %}
+    <p class="auth-alt"><strong>First deploy?</strong> <a href="{% url 'accounts:setup_admin' %}">Create the first admin account</a></p>
+  {% endif %}
 </div>
 {% endblock %}
