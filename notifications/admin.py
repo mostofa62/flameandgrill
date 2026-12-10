@@ -62,8 +62,8 @@ class NotificationAdmin(admin.ModelAdmin):
 
     @admin.action(description="Put these back in the queue with a fresh set of attempts")
     def resend(self, request, queryset):
-        # Making the rows due is enough - the sweep that Beat runs finds them within the next
-        # interval, so this does not depend on reaching the broker from the admin's process.
+        # Making the rows due is enough - the scheduled sweep finds them within the next
+        # interval, so this does not depend on reaching the queue from the admin's process.
         queued = queryset.update(
             status=Notification.PENDING,
             attempts=0,

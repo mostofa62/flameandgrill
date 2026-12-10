@@ -59,8 +59,3 @@ coverage.xml
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# Docker compose runtime leftovers
-.mysql/
-.postgres/
-.pgdata/

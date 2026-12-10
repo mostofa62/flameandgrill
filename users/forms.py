@@ -161,10 +161,10 @@ class PasswordResetRequestForm(PasswordResetForm):
         html_email_template_name=None,
     ):
         # Django's version posts the message before the response is rendered, which leaves no
-        # trace in the ledger and nothing in the worker log. The templates still decide what the
-        # customer reads; from here the row and the queue handle the delivery, and a failed send
-        # is retried by Beat like every other notification. The row holds one text body, so an
-        # html_email_template_name would have nowhere to go - no view here sets it.
+        # trace in the ledger and nothing in the application log. The templates still decide
+        # what the customer reads; from here the row and the queue handle the delivery, and a failed send
+        # is retried by the scheduled sweep like every other notification. The row holds one
+        # text body, so an html_email_template_name would have nowhere to go - no view here sets it.
         subject = "".join(render_to_string(subject_template_name, context).splitlines()).strip()
         body = render_to_string(email_template_name, context)
         queue_password_reset(to_email, subject, body)

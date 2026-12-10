@@ -1,0 +1,73 @@
+# Render Blueprint for the Flame & Grill Django site.
+#
+# This file describes the free-tier single-service setup: the web process runs Gunicorn and
+# Django-Q is switched to synchronous mode, so no separate worker is required.
+#
+# For production-grade asynchronous email delivery, uncomment the `worker` service below,
+# change the web service's Q_CLUSTER_SYNC to "false", and give the worker a paid instance
+# type (Render background workers are not part of the free plan).
+
+services:
+  - type: web
+    name: flameandgrill
+    runtime: python
+    plan: free
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python manage.py collectstatic --noinput &&
+      python manage.py migrate --noinput
+    startCommand: >-
+      gunicorn flame_grill.wsgi:application
+      --bind 0.0.0.0:$PORT
+      --workers 3
+      --access-logfile -
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "false"
+      - key: ALLOWED_HOSTS
+        value: localhost,127.0.0.1
+      # Neon connection string, for example:
+      # postgresql://user:password@ep-name.region.aws.neon.tech/flameandgrill?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # Free tier has no background worker: run tasks inside the web process.
+      - key: Q_CLUSTER_SYNC
+        value: "true"
+
+  # --- Paid asynchronous mode -----------------------------------------------------------
+  # Uncomment this service, set Q_CLUSTER_SYNC to "false" above, and run:
+  #   python manage.py qcluster
+  #
+  # - type: worker
+  #   name: flameandgrill-worker
+  #   runtime: python
+  #   plan: starter
+  #   buildCommand: pip install -r requirements.txt
+  #   startCommand: python manage.py qcluster
+  #   envVars:
+  #     - key: PYTHON_VERSION
+  #       value: 3.12.11
+  #     - key: DJANGO_SECRET_KEY
+  #       fromService:
+  #         type: web
+  #         name: flameandgrill
+  #         envVarKey: DJANGO_SECRET_KEY
+  #     - key: DEBUG
+  #       value: "false"
+  #     - key: ALLOWED_HOSTS
+  #       fromService:
+  #         type: web
+  #         name: flameandgrill
+  #         envVarKey: ALLOWED_HOSTS
+  #     - key: DATABASE_URL
+  #       fromService:
+  #         type: web
+  #         name: flameandgrill
+  #         envVarKey: DATABASE_URL
+  #     - key: Q_CLUSTER_SYNC
+  #       value: "false"

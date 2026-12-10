@@ -72,8 +72,8 @@ class Notification(models.Model):
     """A message the site owes somebody, kept in the database until it is really delivered.
 
     The row is the retry plan: a worker that fails leaves it pending with a later
-    ``next_attempt_at``, and Celery Beat keeps handing due rows back to the workers. Nothing
-    is lost if the queue, the worker or the mail server is down when the order arrives.
+    ``next_attempt_at``, and the scheduled sweep keeps handing due rows back to the workers.
+    Nothing is lost if the queue, the worker or the mail server is down when the order arrives.
     """
 
     EMAIL = "email"
@@ -136,7 +136,7 @@ class Notification(models.Model):
         return timedelta(seconds=seconds)
 
     def mark_attempted(self):
-        """Count the try and push the row out of Beat's reach until the backoff has passed.
+        """Count the try and push the row out of the sweep's reach until the backoff has passed.
 
         The new ``next_attempt_at`` doubles as the lease: a second worker that looks for this
         row while it is still being sent finds it due in the future and leaves it alone.

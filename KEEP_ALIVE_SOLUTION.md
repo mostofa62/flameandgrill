@@ -87,17 +87,17 @@ opencode automation create \
 
 ## Integration with Django-Q + Neon PostgreSQL
 
-Your Flame and Grill app now has TWO layers of reliability:
+Your Flame and Grill app has two independent reliability layers:
 
-1. **Django-Q + Eager Mode** (from previous config):
-   - Tasks run synchronously in web process
-   - No separate Celery worker needed
-   - Uses Neon PostgreSQL as task broker
+1. **Django-Q with the ORM broker**
+   - Tasks are stored in Neon PostgreSQL, so no Redis server is needed
+   - On the free tier set `Q_CLUSTER_SYNC=true`; on a paid plan run `python manage.py qcluster`
+   - Overdue notification retries are swept by `dispatch_notifications` or the qcluster scheduler
 
-2. **Keep-Alive Automation**:
-   - Prevents Render dyno from sleeping
+2. **Keep-Alive Automation**
+   - Prevents the Render web service from sleeping
    - Ensures your app is always responsive
-   - Works alongside Django-Q configuration
+   - Works alongside the Django-Q configuration
 
 ## Testing the Keep-Alive
 
@@ -129,18 +129,18 @@ After setting up, verify:
 
 ```
 [ ] Deploy to Render.com free tier
-[ ] Set environment variables (POSTGRES_URL, DJANGO_SECRET_KEY, etc.)
-[ ] Configure Django-Q with Q_TASK_EAGER=True
+[ ] Set environment variables (DATABASE_URL, DJANGO_SECRET_KEY, etc.)
+[ ] Configure Django-Q with Q_CLUSTER_SYNC=true
 [ ] Set up keep-alive automation (every 14 minutes)
-[ ] Test: place order → email sends → dyno stays awake
-[ ] Verify: Django admin → notifications → tasks working
+[ ] Test: place order → email sends → service stays awake
+[ ] Verify: Django admin → notifications → rows change state
 ```
 
 ---
-**Combined with previous Django-Q configuration:**
-Your app now runs on Render free tier with:
-✅ Django-Q + Neon PostgreSQL (task queue)
-✅ Eager mode (tasks run in web process)
+**Render free-tier checklist:**
+Your app runs with:
+✅ Django-Q + Neon PostgreSQL (task queue, ORM broker)
+✅ Synchronous tasks in the web process (`Q_CLUSTER_SYNC=true`)
 ✅ Keep-alive automation (prevents sleeping)
-✅ No Redis/Upstash needed
+✅ No Redis server needed
 ✅ Full notification functionality

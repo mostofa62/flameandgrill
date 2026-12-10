@@ -98,7 +98,7 @@ class OtpChallengeAdmin(admin.ModelAdmin):
     """The trail behind the codes: who asked, how many wrong entries are left, where it stands.
 
     Read-only on purpose. What is stored is a hash, so nothing here can hand out a working code;
-    with the email mode on Console the digits show up in the worker log instead.
+    with the email mode on Console the digits show up in the application log instead.
     """
 
     list_display = ("user", "purpose", "created_at", "expires_at", "verify_attempts", "code_state", "consumed_at")

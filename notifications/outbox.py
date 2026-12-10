@@ -5,12 +5,13 @@ import logging
 from django.conf import settings
 from django.db import transaction
 from django.template.loader import render_to_string
+from django_q.tasks import async_task
 
 from foods.models import SiteSetting
 
 from .models import Notification
 from .sending import send_notification
-from .tasks import deliver_notification
+from .tasks import DELIVER_TASK
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +61,12 @@ def record_message(recipient, subject, body, order=None):
 
 def hand_over(notification, label):
     try:
-        deliver_notification.delay(notification.pk)
+        async_task(DELIVER_TASK, notification.pk)
     except Exception:
-        # Losing the order over a stopped broker would be the worse failure, so the page that
-        # queued the message pays for one synchronous send instead. The row is written either
-        # way, so Beat finishes the job later if this attempt fails too.
-        logger.exception("Could not reach Celery for %s; sending it from this request.", label)
+        # Losing the order over a stopped task queue would be the worse failure, so the page
+        # that queued the message pays for one synchronous send instead. The row is written
+        # either way, so the scheduled sweep finishes the job later if this attempt fails too.
+        logger.exception("Could not enqueue %s; sending it from this request.", label)
         notification.mark_attempted()
         try:
             send_notification(notification)
@@ -93,7 +94,7 @@ def queue_password_reset(recipient, subject, body):
     """Record a reset link and hand it to a worker, so it reads like any other message.
 
     Django would have posted it from the request instead, which leaves no row behind and keeps
-    the mail out of the worker log. The token in the body stays usable until the password
+    the mail out of the application log. The token in the body stays usable until the password
     actually changes, so a retry hours later still delivers a link that works.
     """
     notification = record_message(recipient, subject, body)

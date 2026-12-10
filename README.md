@@ -4,7 +4,7 @@ A Django food-ordering web app: browse dishes by category, add them to a session
 cart, and place a delivery order as a guest or a signed-in user. Menu, orders, site
 branding, currency and mail delivery are all editable from the Django admin. Three apps:
 `foods` for the menu, cart and orders, `users` for accounts, authentication and the
-group-scoped admin lists, `notifications` for the order emails Celery sends.
+group-scoped admin lists, `notifications` for the order emails Django-Q sends.
 
 ## Stack
 
@@ -12,15 +12,16 @@ group-scoped admin lists, `notifications` for the order emails Celery sends.
 - PostgreSQL (via `psycopg2`)
 - `django-environ` for `.env` config
 - `django-solo` for single-row site settings and mail settings
-- Celery + Redis for order emails, so a slow send never holds up a checkout
-- ReportLab for the order invoice PDF (pure Python, so nothing extra goes into the image)
-- WhiteNoise for static files, Gunicorn in containers
+- Django-Q with its ORM broker for order emails, so no Redis server is needed
+- ReportLab for the order invoice PDF (pure Python)
+- WhiteNoise for static files, Gunicorn on Render
 
 ## Quick start (host)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env        # then fill in DATABASE_URL or the POSTGRES_* values
 python manage.py migrate
 python manage.py seed_menu                # 5 categories, 16 dishes
 python manage.py seed_groups              # customer + customer manager groups
@@ -44,32 +45,33 @@ Settings read `.env` from the project root (`flame_grill/settings.py`).
 
 | Key | Purpose | Default |
 | --- | --- | --- |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | database credentials | `flameandgrill`, `postgres`, empty, `5432` |
-| `POSTGRES_HOST` | database host for containerised runs | `host.docker.internal` |
-| `DB_HOST` | overrides `POSTGRES_HOST` when running on the host machine | `localhost` |
+| `DATABASE_URL` (or `POSTGRES_URL`) | one database connection URL; preferred on Render/Neon | empty |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | fallback credentials when no URL is set | `flameandgrill`, `postgres`, empty, `5432` |
+| `DB_HOST` | fallback database host | `localhost` |
+| `DB_CONN_MAX_AGE` | how long Django keeps a database connection open | `600` |
 | `SITE_PATH_PREFIX` | path prefix Django prepends to generated URLs, e.g. `/flameandgrill` | empty |
-| `DJANGO_SECRET_KEY` | secret key | insecure dev key |
+| `DJANGO_SECRET_KEY` | secret key; required when `DEBUG=false` | insecure dev key |
 | `DEBUG` | debug mode | `true` |
-| `ALLOWED_HOSTS` | comma-separated hosts | `*` |
-| `CSRF_TRUSTED_ORIGINS` | comma-separated https origins behind the proxy | `https://proto.cu.ac.bd` |
-| `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` | the redis Celery works off | `redis://localhost:6379/0`, `/1` |
+| `ALLOWED_HOSTS` | comma-separated hosts; Render's hostname is added automatically | `localhost,127.0.0.1` |
+| `CSRF_TRUSTED_ORIGINS` | comma-separated https origins behind the proxy | empty |
+| `Q_CLUSTER_SYNC` | run tasks inside the web process instead of queueing them (free tier) | `false` |
+| `Q_CLUSTER_WORKERS` | worker processes started by `qcluster` | `2` |
+| `Q_CLUSTER_TIMEOUT`, `Q_CLUSTER_RETRY` | task timeout and broker retry window; retry must be larger | `300`, `360` |
 | `NOTIFICATION_MAX_ATTEMPTS` | how many times one message may be tried | `5` |
-| `NOTIFICATION_RETRY_BASE_SECONDS` | first wait, doubled on every later attempt; also how often Beat looks for overdue rows | `60` |
+| `NOTIFICATION_RETRY_BASE_SECONDS` | first wait, doubled on every later attempt; the sweep runs every minute | `60` |
 | `NOTIFICATION_RETRY_MAX_SECONDS` | the wait ceiling | `3600` |
-| `CELERY_TASK_ALWAYS_EAGER` | run tasks inside the request instead of queuing them (tests) | `false` |
 | `DEFAULT_FROM_EMAIL` | sender only until Email Settings holds a from address | dev address |
 
-`REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD` describe the same redis the app already
-reaches through `CELERY_BROKER_URL`; the queue code reads the broker URL, not those four.
+Django-Q stores queued tasks in PostgreSQL through its ORM broker, so there is no broker URL
+and no Redis server. With `Q_CLUSTER_SYNC=false` a separate process must run
+`python manage.py qcluster`; on Render that is a Background Worker service. With
+`Q_CLUSTER_SYNC=true` (the free-tier default in `.env.example` and `render.yaml`) tasks run in
+the web process and the worker is optional.
 
 The retry values live in the environment rather than in the admin because they are about how hard
 the queue tries, not what the customer reads. Each `Notification` row keeps its own copy of
 `max_attempts`, so changing the number later does not rewrite what older messages were promised —
 and *Notifications* in the admin shows what a row has actually used.
-
-`DB_HOST` exists because `host.docker.internal` only resolves inside a container: the host
-run uses `localhost:5433`, the container uses `host.docker.internal` (overridden in the
-compose file).
 
 ## URLs
 
@@ -220,8 +222,8 @@ code is checked only once both new passwords are usable, because a mistyped pass
 burn a code that cannot be re-sent for a minute.
 
 **Where the digits are visible:** with *Email settings* on Console the whole message is written to
-the worker log (`docker compose -f docker-compose.dev.yml logs worker`), which is how this flow is
-debugged and how the checks read a code back. The code also sits in that `Notification` row's body
+the application log (the web log in sync mode, the `qcluster` log when a worker runs), which is how
+this flow is debugged and how the checks read a code back. The code also sits in that `Notification` row's body
 until the send succeeds — the same exposure a reset link has — so blanking or purging sent rows is
 what closes it once real mail is switched on.
 
@@ -277,7 +279,7 @@ rows to look at. They all share one password, `Demo#Grill77` (override with
 `--demo-password`), and the command prints a warning to delete them before the site is
 public. Re-running updates the names and group membership but never resets a password
 someone has already changed. The demo accounts are not created by a plain `seed_groups` run
-and are not part of the container start-up command.
+and are not part of the deployment start-up command.
 
 ## Data model
 
@@ -413,7 +415,7 @@ uses the new list — no restart, since `my_orders` reads the row per request li
 `/orders/<reference>/invoice.pdf` answers with an A4 PDF, reached from two places: the **Download
 invoice (PDF)** button on the order page and an **Invoice** button on every row of *My orders*. The
 bytes are drawn from the order on every request (`foods/invoice.py`) and nothing is written to disk:
-a download a month later still matches the row, there is no file to clean up, and the media volume
+a download a month later still matches the row, there is no file to clean up, and media storage
 stays out of it.
 
 The document carries what an order actually holds: the mark and the site name, reference, placed
@@ -448,9 +450,8 @@ Two things worth knowing before editing it:
   before a `Paragraph` sees them. A dish called "Fish & Chips <Large>" prints correctly; unescaped,
   it would break the document.
 
-`reportlab` sits in `requirements.txt`, so the public deployment picks it up on the next image
-build. The dev container needs it installed once (`pip install reportlab` inside `web`) because the
-bind mount covers the code, not site-packages. Pillow, which the logo step uses, is already there.
+`reportlab` sits in `requirements.txt`, so Render installs it with the rest of the dependencies.
+Pillow, which the logo step uses, is there too.
 
 ## Order emails, the queue and retries
 
@@ -471,7 +472,8 @@ That form also replaces the way the message leaves: Django would have posted it 
 request, which prints in the **web** log and leaves no trace in the ledger. Its `send_mail()`
 renders the same two templates and hands the result to `queue_password_reset()` instead, so a
 reset link is a `Notification` row like any other mail — visible under Admin → *Notifications*
-with no order against it, printed by the worker, retried by Beat. The token stays valid until the
+with no order against it, printed by the worker (or the web log in sync mode), retried by the
+scheduled sweep. The token stays valid until the
 password actually changes, so a late retry still sends a link that works.
 
 A reset link in the ledger is a live login for up to three days, and the row's body is readable by
@@ -485,7 +487,7 @@ useful for `expires_minutes` (5 by default) and only once, because what the site
 
 | Mode | What happens |
 | --- | --- |
-| Console (default) | the message is written to the worker log — nothing leaves the machine |
+| Console (default) | the message is written to the application log — nothing leaves the machine |
 | Actual | sent through the SMTP server named in the same row |
 
 Actual needs the from address, host, port, username, password and one of TLS (STARTTLS, port
@@ -493,30 +495,31 @@ Actual needs the from address, host, port, username, password and one of TLS (ST
 `notifications/backends.py:build_backend` falls back to the console with a warning rather than
 dialling a half-configured server. The password box is write-only — it never redisplays the
 stored value, an empty box on save means "keep what is there", and the page shows
-"Password in the database: Saved" instead. It is kept in plain text because the worker has to
-hand it to the server on every send; anyone with read access to the database can therefore read
+"Password in the database: Saved" instead. It is kept in plain text because the sending process
+has to hand it to the server on every send; anyone with read access to the database can therefore read
 it, which is the trade the admin-editable design makes.
 
 `EMAIL_BACKEND` is `notifications.backends.SiteEmailBackend`, which reads the row at the moment
 mail leaves. Flipping the switch in the admin changes what the next message does, with no restart.
-Every message reaches it from the worker: order confirmations, password resets and
-change-password codes all travel as `Notification` rows, so the console output lands in one log
-instead of one in `web` and one in `worker`.
+Every message reaches it through a `Notification` row: order confirmations, password resets and
+change-password codes all take the same path, so the console output lands in one place whichever
+process performs the send.
 
-**Nothing is sent until it is written down.** `flame_grill/celery.py` builds the Celery app from
-`CELERY_*` settings, and the queue works off the ledger rather than off a retry counter living
-inside a task:
+**Nothing is sent until it is written down.** Django-Q is configured in
+`flame_grill/settings.py` (`Q_CLUSTER`) with its ORM broker, so queued tasks live in the same
+PostgreSQL database as the rest of the site and no Redis server is involved. The queue works off
+the ledger rather than off a retry counter living inside a task:
 
 - checkout calls `queue_order_confirmation()` (`notifications/outbox.py`), which renders the
-  email, stores it as a `Notification` row, and hands that row to a worker once the transaction
+  email, stores it as a `Notification` row, and hands that row to the queue once the transaction
   commits — a worker starting a second early would send an order a rollback is about to erase
 - the forgotten-password form calls `queue_password_reset()`, the same two steps with no order on
   the row; `record_message()` is where both of them write it down
 - the change-password page goes through `users/otp.py`, which writes the `OtpChallenge` row and
   then calls `queue_otp_code()` to render `otp_code.txt` / `otp_code_subject.txt` and take the
-  same walk — so with the email mode on Console the digits a customer needs appear in the worker
-  log next to the rest of the message. A send that only succeeds after the wait has run out
-  delivers a code the site no longer accepts, which is the harmless direction for it to fail
+  same walk — so with the email mode on Console the digits a customer needs appear in the
+  application log next to the rest of the message. A send that only succeeds after the wait has
+  run out delivers a code the site no longer accepts, which is the harmless direction for it to fail
 - rendering happens at checkout, so a message that only leaves two hours later still tells the
   customer what they were told then; the row keeps the dishes, the total and the claim link
 - the worker first *claims* the row (`notifications/tasks.py:deliver_notification`): in one
@@ -526,79 +529,68 @@ inside a task:
   sweep arriving mid-send, finds the row not due yet and leaves it alone
 - the send then either marks the row `sent`, or records `last_error` and leaves it `pending` for
   the next wait; once `attempts` reaches `max_attempts` it becomes `failed` and stops
-- Celery Beat runs `dispatch_due_notifications()` every `NOTIFICATION_RETRY_BASE_SECONDS` and
-  hands every row whose wait has run out back to a worker — fifty at a time, so an outage that
-  leaves a pile of overdue mail recovers in steps rather than in a burst
-- if redis is unreachable, the enqueue is logged and the send is attempted in the request
-  instead: losing a customer's order over a stopped broker would be the worse failure. The row
+- Django-Q's scheduler runs `dispatch_due_notifications()` once a minute and hands every row
+  whose wait has run out back to a worker — fifty at a time, so an outage that leaves a pile of
+  overdue mail recovers in steps rather than in a burst
+- if the queue cannot be reached, the enqueue is logged and the send is attempted in the request
+  instead: losing a customer's order over a stopped queue would be the worse failure. The row
   is written either way, so the sweep finishes whatever that attempt cannot
 
-So the waiting lives on the row and Beat only notices when a wait has run out — which is why a
-restart, or a worker that was simply not running, loses nothing. Under the old design the task
-retried itself with `self.retry`, and a queue that disappeared took the retry plan with it; a
-countdown longer than redis' one-hour `visibility_timeout` would also have been redelivered early.
-Neither applies now, because no message waits inside the broker.
+So the waiting lives on the row and the scheduler only notices when a wait has run out — which is
+why a restart, or a worker that was simply not running, loses nothing. No message waits inside a
+broker.
 
-`docker compose -f docker-compose.dev.yml up -d worker beat` starts both halves, from
-`Dockerfile.worker` and `Dockerfile.beat` — the same code and settings as the web image, but
-running Celery instead of Gunicorn. Exactly one Beat: two would hand the same row over twice, and
-the claim would then throw the second one away. Console mode is what the log shows; switch to
-Actual in the admin to really send.
+**Running the queue.** `Q_CLUSTER_SYNC=false` needs a separate worker process:
+
+```bash
+python manage.py qcluster
+```
+
+That single command starts the worker pool and the scheduler, so it must run exactly once per
+deployment. On Render it is a Background Worker service (see `render.yaml` and
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)); Gunicorn does **not** start it. On the free tier,
+where a background worker is not available, set `Q_CLUSTER_SYNC=true`: tasks run inside the web
+process instead, and `python manage.py dispatch_notifications` can be run manually (or from a
+cron job) to sweep overdue retries. Console mode is what the log shows; switch to Actual in the
+admin to really send.
 
 **Admin → *Notifications* is the ledger**: what went out, what is waiting, what gave up and why
 (`last_error`). The *Put these back in the queue with a fresh set of attempts* action resets a
 failed row to pending with `attempts` at zero; it only makes rows due and lets the next sweep do
-the work, so it helps even while the broker is down.
-
-The broker is the `redis-server` container already on the `proxy` network, which other projects
-here also use. That is why this site works on a queue of its own (`CELERY_TASK_DEFAULT_QUEUE`)
-and starts with `--without-mingle`; a "Substantial drift from celery@…" line in the worker log
-comes from those neighbours' clocks, not from anything wrong here.
+the work, so it helps even while the queue is stopped.
 
 SMS is not built yet, but its half of the plumbing is: a `Notification` row with `channel = sms`
 needs a sender in `notifications/sending.py:send_notification` and then gets the same attempts,
 waits, ledger and recovery as email does.
 
-## Docker + Traefik
+## Deploying on Render
 
-```bash
-docker compose -f docker-compose.dev.yml up --build -d
-```
+The repository includes a native-Python `render.yaml` and `.python-version` (3.12). See
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for the full walkthrough, environment variables and
+the optional `qcluster` worker. In short:
 
-Requires an external Docker network named `proxy` with Traefik attached (the compose file
-declares it as `external: true`). The `web` service carries the router labels for
-`https://proto.cu.ac.bd/flameandgrill`, strips the `/flameandgrill` prefix before Django,
-and listens on container port 8000 (Gunicorn with `--reload`, source bind-mounted).
+- build: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput`
+- web start: `gunicorn flame_grill.wsgi:application --bind 0.0.0.0:$PORT --workers 3 --access-logfile -`
+- worker start (paid async mode): `python manage.py qcluster`
 
-`up -d` also starts `flameandgrill-worker` and `flameandgrill-beat`, built from `Dockerfile.worker`
-and `Dockerfile.beat`: same source, same `.env`, same database, but Celery processes with no ports
-and no Traefik labels. Beat waits for the web container to be healthy because it reads the same
-Django settings to know what is due. They need the `proxy` network because that is where
-`redis-server` lives. Stopping the worker only delays order emails — the rows pile up in the
-ledger and go out when it starts again, and checkout itself keeps working and sends them. See
-[Order emails](#order-emails-the-queue-and-retries).
+WhiteNoise serves the collected static files. Uploaded media goes to `MEDIA_ROOT`
+(`media/`), which is ephemeral on Render — move it to object storage before relying on admin
+uploads in production.
 
-Because Traefik strips the prefix, the container runs with `SITE_PATH_PREFIX=/flameandgrill`
-so Django puts it back on generated URLs, redirects and static paths — otherwise add-to-cart
-and checkout would post outside the routed path. Requesting `/flameandgrill/` directly on
-the published container port returns 404 by design: only Traefik performs the strip, so
-Django expects to receive the already-stripped path.
-
-Uploads go to the named volume `flameandgrill-media` (`/app/media`); the image excludes
-`.env`, so configuration comes from `env_file`. The volume is mounted over the bind-mounted
-source tree, so files added through the admin live in Docker rather than in this folder —
-a `manage.py runserver` on the host sees an empty `media/` and shows the logo placeholder.
-
-Nothing in front of Django holds those files: Traefik only routes, and WhiteNoise only knows
-the static folder. So `flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto
-`django.views.static.serve` with `MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL`
-carries the routed prefix (`/flameandgrill/media/`) for the browser, while the URLconf matches
-the already-stripped `media/` — which is why the two live in separate settings.
+Nothing in front of Django holds those files: WhiteNoise only knows the static folder, so
+`flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto `django.views.static.serve` with
+`MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL` carries the routed prefix when
+`SITE_PATH_PREFIX` is set, while the URLconf matches the already-stripped `media/` — which is why
+the two live in separate settings.
 
 ## Management commands
 
-`seed_menu` lives in the `foods` app; the other three live in `users` since the accounts moved.
+`seed_menu` lives in the `foods` app, the account commands live in `users`, and
+`dispatch_notifications` lives in `notifications`.
 
+- `dispatch_notifications` — hands every notification whose retry wait has elapsed back to the
+  queue; with `Q_CLUSTER_SYNC=true` the sends happen immediately. Useful on a single-service
+  deployment where no `qcluster` worker runs.
 - `seed_menu` — idempotent (uses `update_or_create`) category and dish seeding
 - `seed_groups` — creates the `customer` and `customer manager` groups and their permissions;
   `--make-manager EMAIL` (repeatable) puts an existing account in the menu-only manager group

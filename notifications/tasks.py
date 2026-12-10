@@ -2,9 +2,9 @@
 
 import logging
 
-from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
+from django_q.tasks import async_task
 
 from .models import Notification
 from .sending import send_notification
@@ -15,11 +15,12 @@ logger = logging.getLogger(__name__)
 # turn the first sweep back into a burst.
 MAX_PER_SWEEP = 50
 
+DELIVER_TASK = "notifications.tasks.deliver_notification"
 
-@shared_task(name="notifications.deliver_notification")
+
 def deliver_notification(pk):
-    """Send one row once. There is no self.retry here: the row carries the plan, and Beat's
-    sweep brings the second chance."""
+    """Send one row once. The row carries the retry plan, and the scheduled sweep brings the
+    second chance."""
     notification = claim(pk)
     if notification is None:
         return False
@@ -58,9 +59,8 @@ def claim(pk):
         return notification
 
 
-@shared_task(name="notifications.dispatch_due_notifications")
 def dispatch_due_notifications():
-    """Beat's sweep: every row whose wait has run out goes back to a worker.
+    """The scheduled sweep: every row whose wait has run out goes back to a worker.
 
     The waiting itself lives on the row, so the schedule can run as often as it likes without
     changing how long a failed send waits before it is tried again.
@@ -74,7 +74,7 @@ def dispatch_due_notifications():
         .values_list("pk", flat=True)[:MAX_PER_SWEEP]
     )
     for pk in due:
-        deliver_notification.delay(pk)
+        async_task(DELIVER_TASK, pk)
     if due:
         logger.info("Sweep handed %s due notification(s) to the workers.", len(due))
     return len(due)

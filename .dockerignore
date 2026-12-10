@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-.git/
-.env
-db.sqlite3
-staticfiles/
-media/
-*.log
-docker-compose*.yml
