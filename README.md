@@ -58,6 +58,9 @@ Settings read `.env` from the project root (`flame_grill/settings.py`).
 | `Q_CLUSTER_WORKERS` | worker processes started by `qcluster` | `2` |
 | `RUN_QCLUSTER` | when set to `false`, `start.sh` runs only Gunicorn (paid worker mode) | `true` |
 | `Q_CLUSTER_TIMEOUT`, `Q_CLUSTER_RETRY` | task timeout and broker retry window; retry must be larger | `300`, `360` |
+| `Q_TASK_SUCCESS_RETENTION_HOURS` | how long Django-Q keeps finished successful task rows | `24` |
+| `Q_TASK_FAILURE_RETENTION_HOURS` | how long Django-Q keeps finished failed task rows | `168` |
+| `Q_TASK_CLEANUP_INTERVAL_HOURS` | hours between task-log cleanups; seeds the schedule once, then Admin → Scheduled tasks owns it | `1` |
 | `NOTIFICATION_MAX_ATTEMPTS` | how many times one message may be tried | `5` |
 | `NOTIFICATION_RETRY_BASE_SECONDS` | first wait, doubled on every later attempt; the sweep runs every minute | `60` |
 | `NOTIFICATION_RETRY_MAX_SECONDS` | the wait ceiling | `3600` |
@@ -543,6 +546,26 @@ So the waiting lives on the row and the scheduler only notices when a wait has r
 why a restart, or a worker that was simply not running, loses nothing. No message waits inside a
 broker.
 
+**Django-Q's own task log is cleaned up.** Every finished job is written to Django-Q's task table,
+which is what *Admin → Successful tasks* and *Failed tasks* list. `Q_CLUSTER["save_limit"]` only
+trims successful rows by count (250) and never removes failed ones, so the log would otherwise grow
+forever. `notifications/maintenance.py:purge_finished_tasks()` deletes finished rows by age, in
+batches of 1,000 per `DELETE` so a first-run backlog stays cheap on a free-tier database.
+Migration `notifications/0004_schedule_task_cleanup.py` registers a schedule that runs it
+**once an hour by default** (`Q_TASK_CLEANUP_INTERVAL_HOURS`; use `24` for once a day), starting
+at the next full hour after `migrate`. That environment value is read only when the schedule is
+first seeded; the schedule row then appears under *Admin → Scheduled tasks* as **Django-Q task
+log cleanup**, where its frequency and next run can be changed (for example to daily at 03:00)
+without a deploy, and those edits survive redeploys. Each run applies a rolling window —
+rows finished before `now − retention` go — so an hourly run at 19:00 with a 4-hour success
+window removes everything finished before 15:00; the 20:00 run then removes the 15:00–16:00
+batch, and so on. The retention windows are the `Q_TASK_SUCCESS_RETENTION_HOURS` and
+`Q_TASK_FAILURE_RETENTION_HOURS` environment variables; a value of `0` clears every finished
+row of that kind on the next run. Because the cleanup is a single scheduled task at a time, it
+adds no meaningful load to the queue — and runs missed while a free service sleeps collapse
+into one run on wake (`Q_CLUSTER_CATCH_UP=false`), not a burst. With `Q_CLUSTER_SYNC=true` the
+scheduler is off, so run `python manage.py purge_q_tasks` by hand.
+
 **Running the queue.** `qcluster` is needed whenever `Q_CLUSTER_SYNC=false`:
 
 ```bash
@@ -606,6 +629,9 @@ the two live in separate settings.
 - `dispatch_notifications` — hands every notification whose retry wait has elapsed back to the
   queue; with `Q_CLUSTER_SYNC=true` the sends happen immediately. Useful for local sync runs and
   as a manual recovery when no scheduler is running.
+- `purge_q_tasks` — deletes Django-Q's finished-task rows outside the retention windows (the
+  periodic cleanup schedule does this automatically while `qcluster` runs). `--success-hours`,
+  `--failure-hours` and `--dry-run` override the environment values for one run.
 - `seed_menu` — idempotent (uses `update_or_create`) category and dish seeding
 - `seed_groups` — creates the `customer` and `customer manager` groups and their permissions;
   `--make-manager EMAIL` (repeatable) puts an existing account in the menu-only manager group
