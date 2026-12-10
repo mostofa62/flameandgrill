@@ -16,7 +16,11 @@
 {% endif %}
 {% endblock %}
 
-{% block nav-global %}{% endblock %}
+{% block nav-global %}
+  {% if request.user.is_active and request.user.is_superuser %}
+    <a href="{% url 'admin_seed_tools' %}" style="color: var(--header-link-color); font-size: 13px; margin-left: 10px;">Seed tools</a>
+  {% endif %}
+{% endblock %}
 
 {% block extrahead %}
   <link rel="stylesheet" href="{% static 'css/password-toggle.css' %}">
