@@ -108,9 +108,14 @@ Set these in the Render dashboard (or let `render.yaml` prompt for them).
 
 ## Free-plan operational limits
 
-- **No Render Shell or one-off jobs.** Run `create_super_admin` (and any other management command)
-  from your own machine with `DATABASE_URL` pointing at Neon, for example
-  `DATABASE_URL=... python manage.py create_super_admin ...`, or put the URL in `.env` first.
+- **No Render Shell or one-off jobs.** For the first admin account, open
+  `https://<your-service>.onrender.com/accounts/setup/` after the first successful deploy and
+  create it there. The page works only when **no superuser exists yet**; once the first superuser
+  is created it locks and redirects to sign-in (and the login-page link disappears). To protect the
+  brief first-deploy window on a public URL, set `ADMIN_SETUP_TOKEN` in Render and open
+  `/accounts/setup/?token=YOUR_VALUE`. As a fallback you can still run
+  `python manage.py create_super_admin ...` from your own machine with `DATABASE_URL` pointing at
+  Neon.
 - **No outbound SMTP.** Render blocks ports `25`, `465` and `587` on free web services, so
   **Admin → Email settings → Actual** (SMTP) times out. Keep it on **Console** while the site runs
   free: each message is written to the Render log and still recorded in *Notifications*. To send
@@ -291,9 +296,11 @@ own service:
 ## Verifying the deployment
 
 1. Open the Render URL. The menu should load and static CSS/images should appear.
-2. Sign in to `/admin/` with a superuser created by
-   `python manage.py create_super_admin ...`. The free plan has no Render Shell, so run it from
-   your machine with `DATABASE_URL` pointing at Neon.
+2. Create the first admin account. On the free plan there is no Render Shell, so use
+   `https://<your-service>.onrender.com/accounts/setup/`. If you set `ADMIN_SETUP_TOKEN`, use
+   `/accounts/setup/?token=YOUR_VALUE` (the public login link is hidden in that mode). The page
+   works only until the first superuser exists, then it locks itself. If you prefer the command
+   line, run `python manage.py create_super_admin ...` locally with `DATABASE_URL` pointing at Neon.
 3. Place a test order. Check:
    - **Admin → Notifications** shows a row.
    - The Render log contains both Gunicorn request lines and Django-Q `[Q]` lines, and the row

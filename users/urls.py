@@ -16,6 +16,7 @@ urlpatterns = [
     ),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("register/", views.register, name="register"),
+    path("setup/", views.setup_admin, name="setup_admin"),
     path("profile/", views.profile, name="profile"),
     # Changing a password: the customer proves the mailbox with an emailed code, never the old
     # password, so this is the project's view rather than Django's PasswordChangeView - which

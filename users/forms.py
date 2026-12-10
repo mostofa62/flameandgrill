@@ -182,6 +182,41 @@ class SetNewPasswordForm(SetPasswordForm):
             self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
 
 
+class SetupSuperUserForm(PhoneRuleMixin, UserCreationForm):
+    """One-time form used only before any superuser exists.
+
+    Render's free plan has no shell, so the first admin account can be created from the
+    browser when the database has no superuser yet. The view refuses this form once a
+    superuser exists.
+    """
+
+    class Meta:
+        model = User
+        fields = ("full_name", "email", "phone")
+        widgets = {
+            "full_name": forms.TextInput(attrs={"class": "input", "placeholder": "Owner name", "autofocus": True}),
+            "email": forms.EmailInput(attrs={"class": "input", "placeholder": "owner@example.com"}),
+            "phone": forms.TextInput(attrs={"class": "input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, placeholder in (
+            ("password1", "Choose a strong password"),
+            ("password2", "Type it again"),
+        ):
+            self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.is_staff = True
+        user.is_superuser = True
+        user.is_active = True
+        if commit:
+            user.save()
+        return user
+
+
 class StorefrontPasswordChangeForm(SetPasswordForm):
     """The new password, plus the code the email carried whenever the site asks for one.
 
