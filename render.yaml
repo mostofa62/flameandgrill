@@ -1,11 +1,15 @@
 # Render Blueprint for the Flame & Grill Django site.
 #
-# This file describes the free-tier single-service setup: the web process runs Gunicorn and
-# Django-Q is switched to synchronous mode, so no separate worker is required.
+# This file only affects services deployed through a Render Blueprint. A Web Service created
+# manually in the dashboard ignores it: set that service's Start Command to `bash start.sh`
+# and add the environment variables yourself (see DEPLOYMENT_GUIDE.md → Deploy manually).
 #
-# For production-grade asynchronous email delivery, uncomment the `worker` service below,
-# change the web service's Q_CLUSTER_SYNC to "false", and give the worker a paid instance
-# type (Render background workers are not part of the free plan).
+# Default layout: the free plan, with a single Web Service. `start.sh` launches Gunicorn
+# together with Django-Q's `qcluster`, so queued tasks AND the scheduled retry sweep run
+# even though the free plan has no Background Worker.
+#
+# Paid layout: uncomment the `worker` service below, set RUN_QCLUSTER=false on the web
+# service, and move Q_CLUSTER_SYNC=false to both services. The worker then owns the queue.
 
 services:
   - type: web
@@ -16,11 +20,8 @@ services:
       pip install -r requirements.txt &&
       python manage.py collectstatic --noinput &&
       python manage.py migrate --noinput
-    startCommand: >-
-      gunicorn flame_grill.wsgi:application
-      --bind 0.0.0.0:$PORT
-      --workers 3
-      --access-logfile -
+    # start.sh runs Gunicorn and qcluster side by side; qcluster also runs the scheduler.
+    startCommand: bash start.sh
     healthCheckPath: /
     envVars:
       - key: PYTHON_VERSION
@@ -35,13 +36,26 @@ services:
       # postgresql://user:password@ep-name.region.aws.neon.tech/flameandgrill?sslmode=require
       - key: DATABASE_URL
         sync: false
-      # Free tier has no background worker: run tasks inside the web process.
+      # qcluster runs in this service; the web process only enqueues.
       - key: Q_CLUSTER_SYNC
-        value: "true"
+        value: "false"
+      # One queue worker keeps the 512 MB free instance within memory.
+      - key: Q_CLUSTER_WORKERS
+        value: "1"
+      # One Gunicorn worker plus one queue worker fits the 512 MB / 0.1 CPU free instance.
+      - key: WEB_CONCURRENCY
+        value: "1"
+      # Keep qcluster's stdout unbuffered so its logs show up in Render promptly.
+      - key: PYTHONUNBUFFERED
+        value: "1"
 
   # --- Paid asynchronous mode -----------------------------------------------------------
-  # Uncomment this service, set Q_CLUSTER_SYNC to "false" above, and run:
-  #   python manage.py qcluster
+  # Free instances have no Background Worker, which is why the default above bundles
+  # qcluster into the web service. On a paid plan, give the queue its own service:
+  #
+  # 1. Uncomment this block.
+  # 2. Set RUN_QCLUSTER=false on the web service above (and keep Q_CLUSTER_SYNC=false).
+  # 3. Deploy. The worker runs qcluster exactly once and owns the scheduler.
   #
   # - type: worker
   #   name: flameandgrill-worker
@@ -71,3 +85,5 @@ services:
   #         envVarKey: DATABASE_URL
   #     - key: Q_CLUSTER_SYNC
   #       value: "false"
+  #     - key: Q_CLUSTER_WORKERS
+  #       value: "2"

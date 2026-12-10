@@ -35,11 +35,10 @@ opencode automation create \
   --action "shell:curl -s -o /dev/null -w '%{http_code}' https://YOUR-RENDER-NAME.onrender.com/"
 ```
 
-### Option 2: Render Dashboard Built-in
-Render has a built-in "Keep Weight" feature:
-1. Go to your Service → Settings
-2. Find "Keep Weight" or "Free Dyno Keep-Alive"
-3. Enable it (Render sends a request every 15 minutes automatically)
+### Option 2: External uptime monitor
+Use a free uptime monitor (UptimeRobot, cron-job.org, etc.) to request the service URL every
+10–14 minutes. Render has no built-in keep-alive setting on the Free plan; anything that sends an
+inbound HTTP request before the 15-minute idle threshold works.
 
 ### Option 3: Cron Job with cURL
 If you have a server elsewhere, set up a cron job:
@@ -91,13 +90,16 @@ Your Flame and Grill app has two independent reliability layers:
 
 1. **Django-Q with the ORM broker**
    - Tasks are stored in Neon PostgreSQL, so no Redis server is needed
-   - On the free tier set `Q_CLUSTER_SYNC=true`; on a paid plan run `python manage.py qcluster`
-   - Overdue notification retries are swept by `dispatch_notifications` or the qcluster scheduler
+   - On the free tier `start.sh` runs `qcluster` and Gunicorn in the same Web Service
+   - `qcluster` also drives the scheduler, so overdue retries are swept while the service is awake
+   - On a paid plan, `qcluster` runs as its own Background Worker and the web service sets
+     `RUN_QCLUSTER=false`
+   - `Q_CLUSTER_SYNC=true` remains an option for local runs without `qcluster`
 
 2. **Keep-Alive Automation**
    - Prevents the Render web service from sleeping
-   - Ensures your app is always responsive
-   - Works alongside the Django-Q configuration
+   - Keeps Gunicorn and the bundled `qcluster`/scheduler running, so scheduled retries keep firing
+   - If the service does sleep, the queue pauses and resumes on the next request; nothing is lost
 
 ## Testing the Keep-Alive
 
@@ -117,7 +119,7 @@ After setting up, verify:
 
 **If dyno still sleeps:**
 - Render's free tier sleep timing may vary
-- Consider enabling Render's built-in keep-alive
+- Use an external monitor or the automation above; there is no Render built-in keep-alive
 - Add a simple health endpoint: `@app.get('/health')` in Django
 
 ## Cost
@@ -125,12 +127,16 @@ After setting up, verify:
 - **Free**: Render.com keeps dyno awake with keep-alive
 - **Total**: $0/month (both services remain free)
 
+One caveat: an always-awake Free web service consumes roughly 720–744 of the 750 Free instance
+hours a workspace gets each month. Keep a single Free service; a second one, or a long month,
+can exhaust the allowance and Render suspends Free web services until the next month.
+
 ## Complete Deployment Checklist
 
 ```
 [ ] Deploy to Render.com free tier
 [ ] Set environment variables (DATABASE_URL, DJANGO_SECRET_KEY, etc.)
-[ ] Configure Django-Q with Q_CLUSTER_SYNC=true
+[ ] Configure Django-Q: Q_CLUSTER_SYNC=false and start command `bash start.sh`
 [ ] Set up keep-alive automation (every 14 minutes)
 [ ] Test: place order → email sends → service stays awake
 [ ] Verify: Django admin → notifications → rows change state
@@ -140,7 +146,7 @@ After setting up, verify:
 **Render free-tier checklist:**
 Your app runs with:
 ✅ Django-Q + Neon PostgreSQL (task queue, ORM broker)
-✅ Synchronous tasks in the web process (`Q_CLUSTER_SYNC=true`)
+✅ `qcluster` runs alongside Gunicorn in the web service (`Q_CLUSTER_SYNC=false`)
 ✅ Keep-alive automation (prevents sleeping)
 ✅ No Redis server needed
 ✅ Full notification functionality

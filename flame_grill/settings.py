@@ -171,13 +171,13 @@ EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 
 # --- Django-Q task queue ---------------------------------------------------------------
 # The ORM broker stores queued tasks in PostgreSQL, so no Redis/broker service is needed.
-# A separate worker process must run `python manage.py qcluster` to execute queued tasks
-# and to drive the scheduler. On Render that is a Background Worker service.
+# `python manage.py qcluster` executes queued tasks and drives the scheduler. Gunicorn does
+# not start it. Render's free plan has no Background Worker, so start.sh launches qcluster
+# in the same Web Service as Gunicorn; a paid plan can give qcluster its own worker instead.
 #
-# If the deployment only has a Web Service (Render free tier), set Q_CLUSTER_SYNC=true.
-# Tasks then run inside the web process instead of waiting for a worker. Trade-off: a slow
-# send delays that request, and the scheduled retry sweep only runs when a worker exists
-# (use `python manage.py dispatch_notifications` manually or from a cron job).
+# Local development without qcluster can set Q_CLUSTER_SYNC=true: tasks then run inside the
+# request process. Trade-off: a slow send delays that request, and the scheduled retry sweep
+# does not run (use `python manage.py dispatch_notifications` manually).
 Q_CLUSTER = {
     "name": env("Q_CLUSTER_NAME", default="flameandgrill"),
     "workers": env.int("Q_CLUSTER_WORKERS", default=2),

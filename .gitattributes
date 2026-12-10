@@ -1,0 +1,2 @@
+# Render's Linux containers execute start.sh; keep its line endings LF even on a Windows clone.
+*.sh text eol=lf

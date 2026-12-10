@@ -54,8 +54,9 @@ Settings read `.env` from the project root (`flame_grill/settings.py`).
 | `DEBUG` | debug mode | `true` |
 | `ALLOWED_HOSTS` | comma-separated hosts; Render's hostname is added automatically | `localhost,127.0.0.1` |
 | `CSRF_TRUSTED_ORIGINS` | comma-separated https origins behind the proxy | empty |
-| `Q_CLUSTER_SYNC` | run tasks inside the web process instead of queueing them (free tier) | `false` |
+| `Q_CLUSTER_SYNC` | run tasks inside the request instead of queueing them (local fallback) | `false` |
 | `Q_CLUSTER_WORKERS` | worker processes started by `qcluster` | `2` |
+| `RUN_QCLUSTER` | when set to `false`, `start.sh` runs only Gunicorn (paid worker mode) | `true` |
 | `Q_CLUSTER_TIMEOUT`, `Q_CLUSTER_RETRY` | task timeout and broker retry window; retry must be larger | `300`, `360` |
 | `NOTIFICATION_MAX_ATTEMPTS` | how many times one message may be tried | `5` |
 | `NOTIFICATION_RETRY_BASE_SECONDS` | first wait, doubled on every later attempt; the sweep runs every minute | `60` |
@@ -63,10 +64,11 @@ Settings read `.env` from the project root (`flame_grill/settings.py`).
 | `DEFAULT_FROM_EMAIL` | sender only until Email Settings holds a from address | dev address |
 
 Django-Q stores queued tasks in PostgreSQL through its ORM broker, so there is no broker URL
-and no Redis server. With `Q_CLUSTER_SYNC=false` a separate process must run
-`python manage.py qcluster`; on Render that is a Background Worker service. With
-`Q_CLUSTER_SYNC=true` (the free-tier default in `.env.example` and `render.yaml`) tasks run in
-the web process and the worker is optional.
+and no Redis server. With `Q_CLUSTER_SYNC=false`, `python manage.py qcluster` processes the tasks
+and runs the scheduler; on Render's free plan `start.sh` starts it alongside Gunicorn in the same
+Web Service, and on a paid plan it can run as a Background Worker instead. Setting
+`Q_CLUSTER_SYNC=true` (the `.env.example` local default) runs tasks inside the request and needs
+no worker, but then the scheduled sweep has to be run by hand.
 
 The retry values live in the environment rather than in the admin because they are about how hard
 the queue tries, not what the customer reads. Each `Notification` row keeps its own copy of
@@ -222,7 +224,8 @@ code is checked only once both new passwords are usable, because a mistyped pass
 burn a code that cannot be re-sent for a minute.
 
 **Where the digits are visible:** with *Email settings* on Console the whole message is written to
-the application log (the web log in sync mode, the `qcluster` log when a worker runs), which is how
+the application log (the web log in sync mode, the `qcluster` output otherwise — both land in
+the same Render log on the free plan), which is how
 this flow is debugged and how the checks read a code back. The code also sits in that `Notification` row's body
 until the send succeeds — the same exposure a reset link has — so blanking or purging sent rows is
 what closes it once real mail is switched on.
@@ -472,8 +475,8 @@ That form also replaces the way the message leaves: Django would have posted it 
 request, which prints in the **web** log and leaves no trace in the ledger. Its `send_mail()`
 renders the same two templates and hands the result to `queue_password_reset()` instead, so a
 reset link is a `Notification` row like any other mail — visible under Admin → *Notifications*
-with no order against it, printed by the worker (or the web log in sync mode), retried by the
-scheduled sweep. The token stays valid until the
+with no order against it, printed by `qcluster` (in the web service log on the free plan),
+retried by the scheduled sweep. The token stays valid until the
 password actually changes, so a late retry still sends a link that works.
 
 A reset link in the ledger is a live login for up to three days, and the row's body is readable by
@@ -540,19 +543,22 @@ So the waiting lives on the row and the scheduler only notices when a wait has r
 why a restart, or a worker that was simply not running, loses nothing. No message waits inside a
 broker.
 
-**Running the queue.** `Q_CLUSTER_SYNC=false` needs a separate worker process:
+**Running the queue.** `qcluster` is needed whenever `Q_CLUSTER_SYNC=false`:
 
 ```bash
 python manage.py qcluster
 ```
 
 That single command starts the worker pool and the scheduler, so it must run exactly once per
-deployment. On Render it is a Background Worker service (see `render.yaml` and
-[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)); Gunicorn does **not** start it. On the free tier,
-where a background worker is not available, set `Q_CLUSTER_SYNC=true`: tasks run inside the web
-process instead, and `python manage.py dispatch_notifications` can be run manually (or from a
-cron job) to sweep overdue retries. Console mode is what the log shows; switch to Actual in the
-admin to really send.
+deployment. Gunicorn does **not** start it. `render.yaml` targets the free plan, where no
+Background Worker exists, so `start.sh` launches `qcluster` and Gunicorn together in the one Web
+Service (`startCommand: bash start.sh`). On a paid plan, set `RUN_QCLUSTER=false`, start only
+Gunicorn in the web service, and run `qcluster` as a Background Worker (see
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)). For a single-process local run, `Q_CLUSTER_SYNC=true`
+executes tasks inside the request and needs no `qcluster`, but then
+`python manage.py dispatch_notifications` must be run manually to sweep overdue retries. Console
+mode is what the log shows; switch to Actual in the admin to really send — but note that Render's
+free plan blocks outbound SMTP, so real mail there needs an HTTPS email API or a paid instance.
 
 **Admin → *Notifications* is the ledger**: what went out, what is waiting, what gave up and why
 (`last_error`). The *Put these back in the queue with a fresh set of attempts* action resets a
@@ -567,11 +573,18 @@ waits, ledger and recovery as email does.
 
 The repository includes a native-Python `render.yaml` and `.python-version` (3.12). See
 [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for the full walkthrough, environment variables and
-the optional `qcluster` worker. In short:
+the worker options. In short:
 
 - build: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput`
-- web start: `gunicorn flame_grill.wsgi:application --bind 0.0.0.0:$PORT --workers 3 --access-logfile -`
-- worker start (paid async mode): `python manage.py qcluster`
+- web start: `bash start.sh` — Gunicorn plus `qcluster` in one service (free plan, no Background Worker)
+- worker start (paid async mode): `python manage.py qcluster`, with `RUN_QCLUSTER=false` on the web service
+
+If the Web Service was created by hand, set its **Start Command** to `bash start.sh` and add the
+environment variables listed in the guide; `render.yaml` is not applied to existing manual services.
+
+The free plan has no Render Shell and blocks outbound SMTP ports `465`/`587`: run
+`create_super_admin` from your machine against the Neon `DATABASE_URL`, and keep **Email settings**
+on Console (or add an HTTPS email-provider backend) until the web service is upgraded.
 
 WhiteNoise serves the collected static files. Uploaded media goes to `MEDIA_ROOT`
 (`media/`), which is ephemeral on Render — move it to object storage before relying on admin
@@ -589,8 +602,8 @@ the two live in separate settings.
 `dispatch_notifications` lives in `notifications`.
 
 - `dispatch_notifications` — hands every notification whose retry wait has elapsed back to the
-  queue; with `Q_CLUSTER_SYNC=true` the sends happen immediately. Useful on a single-service
-  deployment where no `qcluster` worker runs.
+  queue; with `Q_CLUSTER_SYNC=true` the sends happen immediately. Useful for local sync runs and
+  as a manual recovery when no scheduler is running.
 - `seed_menu` — idempotent (uses `update_or_create`) category and dish seeding
 - `seed_groups` — creates the `customer` and `customer manager` groups and their permissions;
   `--make-manager EMAIL` (repeatable) puts an existing account in the menu-only manager group
