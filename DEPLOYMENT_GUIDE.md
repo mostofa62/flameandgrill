@@ -170,6 +170,10 @@ Open the service → **Settings → Build & Deploy** and set:
 | Health Check Path | `/` |
 | Instance Type | **Free** |
 
+Keep the Build Command on **one line with `&&`**. Render runs that field as a single shell
+command; pasted line breaks become spaces, which makes pip treat `python manage.py ...` as extra
+package arguments and fail with `no such option: --noinput`.
+
 `bash start.sh` is the important part. It starts Django-Q's `qcluster` **and** Gunicorn in the
 same container. If the Start Command is only the bare Gunicorn command, the queue worker and the
 retry scheduler never start and notifications stay `pending`.
