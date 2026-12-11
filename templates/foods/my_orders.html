@@ -55,8 +55,8 @@
             {% for item in items|slice:":3" %}
               <li>
                 <span class="ticket-thumb">
-                  {% if item.food.image_url %}
-                    <img src="{{ item.food.image_url }}" alt="{{ item.food_name }}">
+                  {% if item.food.thumbnail_url %}
+                    <img src="{{ item.food.thumbnail_url }}" alt="{{ item.food_name }}">
                   {% else %}
                     <img src="{% static 'images/logo.svg' %}" alt="">
                   {% endif %}

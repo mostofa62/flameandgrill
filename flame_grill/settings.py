@@ -140,8 +140,28 @@ USE_TZ = True
 STATIC_URL = f"{SITE_PATH_PREFIX}/static/" if SITE_PATH_PREFIX else "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# Product/category photos: ImageKit (https://imagekit.io) when both values are set, else the
+# local filesystem below. The private key is server-only — never expose it to the browser.
+# Get both from Dashboard -> Developer -> API keys / URL endpoints. Both-or-neither is enforced
+# so a half-filled .env fails loudly instead of silently falling back to ephemeral disk.
+IMAGEKIT_PRIVATE_KEY = env("IMAGEKIT_PRIVATE_KEY", default="")
+IMAGEKIT_URL_ENDPOINT = env("IMAGEKIT_URL_ENDPOINT", default="")
+# Optional namespace folder inside the ImageKit library, e.g. "flameandgrill" -> /flameandgrill/foods/...
+IMAGEKIT_FOLDER = env("IMAGEKIT_FOLDER", default="")
+if bool(IMAGEKIT_PRIVATE_KEY) != bool(IMAGEKIT_URL_ENDPOINT):
+    raise ImproperlyConfigured(
+        "Set both IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT (ImageKit dashboard -> "
+        "Developer -> API keys), or neither to store uploads on the local filesystem."
+    )
+IMAGEKIT_ENABLED = bool(IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT)
+
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {
+        "BACKEND": "flame_grill.imagekit_storage.ImageKitStorage"
+        if IMAGEKIT_ENABLED
+        else "django.core.files.storage.FileSystemStorage"
+    },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"
         if not DEBUG

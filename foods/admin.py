@@ -52,8 +52,8 @@ class FoodAdmin(admin.ModelAdmin):
     def thumb(self, obj):
         # A dish with no photo still needs a row that reads as "missing picture" rather than
         # an empty cell, so the logo fills in and the placeholder class styles it apart.
-        src = obj.image_url or static("images/logo.svg")
-        css = "dish-thumb" if obj.image_url else "dish-thumb dish-thumb-placeholder"
+        src = obj.thumbnail_url or static("images/logo.svg")
+        css = "dish-thumb" if obj.thumbnail_url else "dish-thumb dish-thumb-placeholder"
         return format_html('<img src="{}" alt="" class="{}">', src, css)
 
 
