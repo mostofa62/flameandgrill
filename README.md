@@ -625,6 +625,14 @@ was enabled keep their `foods/…` names and keep being served locally until
 `python manage.py migrate_media_to_imagekit` (add `--dry-run` to preview) uploads them and
 repoints their rows.
 
+**Switching between ImageKit and regular media is an env-var decision**
+(`IMAGEKIT_ENABLED`, restart/redeploy after changing it): unset means ImageKit when both keys
+are set; `false` sends new uploads to regular local `media/` while photos already on ImageKit
+keep being served from the CDN (the `HybridMediaStorage` fallback — without it they would 404
+locally); `true` forces ImageKit and requires both keys. Switching local → ImageKit is always
+safe for existing photos (they keep resolving locally until migrated); switching back keeps
+old ImageKit photos visible, but remember regular-media uploads are ephemeral on Render.
+
 With ImageKit off, nothing in front of Django holds those files: WhiteNoise only knows the
 static folder, so `flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto
 `django.views.static.serve` with `MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL`

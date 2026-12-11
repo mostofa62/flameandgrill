@@ -12,8 +12,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
+
+from flame_grill.imagekit_storage import ImageKitStorage
 
 from foods.models import Category, Food
 
@@ -36,13 +37,15 @@ class Command(BaseCommand):
                 "(see .env.example), then re-run."
             )
 
+        # Explicitly the ImageKit backend, not default_storage: migrating must work
+        # even while IMAGEKIT_ENABLED=false keeps new uploads on regular local media.
+        storage = ImageKitStorage()
         migrated = skipped = missing = 0
         for model, label in ((Food, "dish"), (Category, "category")):
             rows = model.objects.exclude(image__isnull=True).exclude(image="")
             for obj in rows:
                 name = obj.image.name
-                exists_remote = getattr(default_storage, "exists_remote", None)
-                if name.startswith(("http://", "https://")) or (exists_remote is not None and exists_remote(name)):
+                if name.startswith(("http://", "https://")) or storage.exists_remote(name):
                     skipped += 1
                     continue
                 local_path = Path(settings.MEDIA_ROOT) / name
@@ -55,7 +58,7 @@ class Command(BaseCommand):
                     self.stdout.write(f"Would upload {label} #{obj.pk}: {name}")
                     continue
                 try:
-                    saved_name = default_storage.save(name, ContentFile(local_path.read_bytes(), name=local_path.name))
+                    saved_name = storage.save(name, ContentFile(local_path.read_bytes(), name=local_path.name))
                 except Exception as exc:
                     missing += 1
                     self.stdout.write(self.style.ERROR(f"Upload failed for {label} #{obj.pk} ({name}): {exc}"))

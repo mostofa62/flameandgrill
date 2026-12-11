@@ -42,6 +42,10 @@ services:
         sync: false
       - key: IMAGEKIT_URL_ENDPOINT
         sync: false
+      # Flip to false there to switch new uploads back to regular local media
+      # (ImageKit-hosted photos keep being served); empty = auto from the keys above.
+      - key: IMAGEKIT_ENABLED
+        sync: false
       # qcluster runs in this service; the web process only enqueues.
       - key: Q_CLUSTER_SYNC
         value: "false"

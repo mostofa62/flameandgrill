@@ -295,6 +295,11 @@ own service:
   on redeploy. After enabling ImageKit, run `python manage.py migrate_media_to_imagekit`
   once (from a shell against the same database) to upload any photos already on disk;
   `--dry-run` previews it. `IMAGEKIT_FOLDER` optionally namespaces the library folder.
+- **Switching back to regular media:** set `IMAGEKIT_ENABLED=false` in the dashboard (keys
+  can stay in place) and redeploy/restart. New uploads then go to local `media/` — ephemeral
+  on Render, so treat that mode as temporary — while photos already on ImageKit keep being
+  served from the CDN. `IMAGEKIT_ENABLED=true` forces ImageKit (both keys required); empty
+  means auto from whether the keys are set.
 
 ## Logging and health
 

@@ -12,11 +12,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.exceptions import ImproperlyConfigured
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from flame_grill.imagekit_storage import ImageKitStorage
+from flame_grill.imagekit_storage import HybridMediaStorage, ImageKitStorage
+from flame_grill.settings import _resolve_imagekit_enabled
 
 from .models import Category, Food
 
@@ -238,8 +240,10 @@ class MigrateMediaCommandTests(TestCase):
         local.write_bytes(b"local-bytes")
 
     def _run(self, fake_storage, *args):
+        # The command builds its own ImageKitStorage (works even when the toggle
+        # has regular media selected), so patch the class, not default_storage.
         with override_settings(MEDIA_ROOT=self.tmp.name), patch(
-            "foods.management.commands.migrate_media_to_imagekit.default_storage", fake_storage
+            "foods.management.commands.migrate_media_to_imagekit.ImageKitStorage", return_value=fake_storage
         ):
             call_command("migrate_media_to_imagekit", *args)
 
@@ -263,3 +267,65 @@ class MigrateMediaCommandTests(TestCase):
         fake = FakeStorageForCommand()
         self._run(fake)
         self.assertEqual(fake.saved, [])
+
+
+class ResolveImageKitEnabledTests(SimpleTestCase):
+    """The IMAGEKIT_ENABLED env switch: unset = auto from the keys, false = regular media."""
+
+    def test_auto_follows_keys(self):
+        self.assertTrue(_resolve_imagekit_enabled("", "pk", "https://ik.imagekit.io/x"))
+        self.assertTrue(_resolve_imagekit_enabled(None, "pk", "https://ik.imagekit.io/x"))
+        self.assertFalse(_resolve_imagekit_enabled("", "", ""))
+
+    def test_explicit_false_forces_regular_media_even_with_keys(self):
+        self.assertFalse(_resolve_imagekit_enabled("false", "pk", "https://ik.imagekit.io/x"))
+        self.assertFalse(_resolve_imagekit_enabled("0", "", ""))
+
+    def test_explicit_true_with_keys(self):
+        self.assertTrue(_resolve_imagekit_enabled("true", "pk", "https://ik.imagekit.io/x"))
+
+    def test_explicit_true_without_keys_is_an_error(self):
+        with self.assertRaises(ImproperlyConfigured):
+            _resolve_imagekit_enabled("true", "", "")
+
+    def test_half_set_keys_is_an_error_either_way(self):
+        with self.assertRaises(ImproperlyConfigured):
+            _resolve_imagekit_enabled("", "pk", "")
+        with self.assertRaises(ImproperlyConfigured):
+            _resolve_imagekit_enabled("false", "", "https://ik.imagekit.io/x")
+
+    def test_garbage_value_is_an_error(self):
+        with self.assertRaises(ImproperlyConfigured):
+            _resolve_imagekit_enabled("banana", "pk", "https://ik.imagekit.io/x")
+
+
+class HybridMediaStorageTests(SimpleTestCase):
+    """Regular-media mode (IMAGEKIT_ENABLED=false): local writes, CDN reads for remote files."""
+
+    def make_storage(self, tmp, url_endpoint="https://ik.imagekit.io/testid"):
+        return HybridMediaStorage(url_endpoint=url_endpoint, location=tmp, base_url="/media/")
+
+    def test_save_writes_locally_and_url_is_local(self):
+        with TemporaryDirectory() as tmp:
+            storage = self.make_storage(tmp)
+            saved = storage.save("foods/dish.jpg", ContentFile(b"local", name="dish.jpg"))
+            self.assertEqual(saved, "foods/dish.jpg")
+            self.assertEqual((Path(tmp) / "foods" / "dish.jpg").read_bytes(), b"local")
+            self.assertEqual(storage.url("foods/dish.jpg"), "/media/foods/dish.jpg")
+            # Local files are never transformed.
+            self.assertEqual(storage.transformed_url("foods/dish.jpg", width=800), "/media/foods/dish.jpg")
+
+    def test_missing_local_file_falls_back_to_cdn(self):
+        with TemporaryDirectory() as tmp:
+            storage = self.make_storage(tmp)
+            self.assertEqual(storage.url("foods/remote.jpg"), "https://ik.imagekit.io/testid/foods/remote.jpg")
+            self.assertEqual(
+                storage.transformed_url("foods/remote.jpg", width=800),
+                "https://ik.imagekit.io/testid/foods/remote.jpg?tr=w-800,q-auto,f-auto",
+            )
+
+    def test_without_endpoint_missing_file_stays_local_url(self):
+        with TemporaryDirectory() as tmp:
+            storage = self.make_storage(tmp, url_endpoint="")
+            self.assertEqual(storage.url("foods/missing.jpg"), "/media/foods/missing.jpg")
+            self.assertEqual(storage.transformed_url("foods/missing.jpg", width=800), "/media/foods/missing.jpg")

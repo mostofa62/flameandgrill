@@ -1,8 +1,11 @@
 """Django storage backend that uploads media to ImageKit.io via the ``imagekitio`` SDK.
 
-Selected automatically by ``flame_grill/settings.py`` when both ``IMAGEKIT_PRIVATE_KEY`` and
-``IMAGEKIT_URL_ENDPOINT`` are set; otherwise uploads stay on the local filesystem, so local
-development and tests work with no account at all.
+Selected by ``flame_grill/settings.py`` according to ``IMAGEKIT_ENABLED`` (unset = on when
+both ``IMAGEKIT_PRIVATE_KEY`` and ``IMAGEKIT_URL_ENDPOINT`` are set). When ImageKit is
+switched off but an endpoint is configured, :class:`HybridMediaStorage` takes regular local
+media writes while still serving already-uploaded photos from the CDN, so flipping back to
+regular media does not break existing ImageKit images. With no ImageKit configuration at
+all, uploads stay on the plain local filesystem, so development and tests need no account.
 
 Naming: ``_save`` returns ImageKit's ``file_path`` without its leading ``/`` (for example
 ``foods/dish.jpg``, or ``flameandgrill/foods/dish.jpg`` when ``IMAGEKIT_FOLDER`` is set) —
@@ -21,7 +24,7 @@ from urllib.request import urlopen
 
 from django.conf import settings
 from django.core.files import File
-from django.core.files.storage import Storage
+from django.core.files.storage import FileSystemStorage, Storage
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +255,52 @@ class ImageKitStorage(Storage):
         """
         base = self.url(name)
         if not name or self._is_url(name) or not self._is_remote(name):
+            return base
+        parts = []
+        if width:
+            parts.append(f"w-{int(width)}")
+        if height:
+            parts.append(f"h-{int(height)}")
+        if quality:
+            parts.append(f"q-{quality}")
+        if fmt:
+            parts.append(f"f-{fmt}")
+        if not parts:
+            return base
+        return f"{base}?tr={','.join(parts)}"
+
+
+class HybridMediaStorage(FileSystemStorage):
+    """Regular local media, with a CDN read fallback for ImageKit-hosted files.
+
+    Used when ImageKit uploads are switched off (``IMAGEKIT_ENABLED=false``) but an
+    endpoint is still configured: new uploads write to ``MEDIA_ROOT`` as usual, while
+    names that are not on local disk — photos uploaded earlier while ImageKit was on —
+    are served from the ImageKit CDN instead of 404ing. Transformations likewise only
+    apply to those CDN-served names.
+    """
+
+    def __init__(self, url_endpoint=None, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.url_endpoint = (
+            url_endpoint if url_endpoint is not None else getattr(settings, "IMAGEKIT_URL_ENDPOINT", "")
+        ).rstrip("/")
+
+    def _is_remote_only(self, name):
+        return bool(self.url_endpoint) and not self.exists(name)
+
+    def url(self, name):
+        if not name:
+            return ""
+        if name.startswith(("http://", "https://")):
+            return name
+        if self._is_remote_only(name):
+            return f"{self.url_endpoint}/{quote(name.lstrip('/'), safe='/')}"
+        return super().url(name)
+
+    def transformed_url(self, name, width=None, height=None, quality="auto", fmt="auto"):
+        base = self.url(name)
+        if not name or name.startswith(("http://", "https://")) or not self._is_remote_only(name):
             return base
         parts = []
         if width:
