@@ -1,0 +1,9 @@
+Hi {{ name }},
+
+Welcome to {{ site_name }} — your account is ready.
+
+You can browse the menu and place your first order any time. If you ordered
+as a guest before signing up, your orders are already attached to this account.
+
+Thanks for joining us,
+{{ site_name }}

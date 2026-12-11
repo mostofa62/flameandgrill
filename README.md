@@ -489,27 +489,21 @@ neither is built, because the resend action needs the body to still be there. A 
 code has the same problem in a smaller shape: it is readable in the row until it is sent, then only
 useful for `expires_minutes` (5 by default) and only once, because what the site keeps is the hash.
 
-**Admin → *Email settings* decides where that mail goes.** The dropdown has two values:
+**Admin → *Email providers* decides where that mail goes.** Each provider is a row (Mailjet,
+Mailtrap and Brevo over HTTPS, optional SMTP, and a console transport for development) with its
+own sender, priority, internal quota and health; **Admin → *Email settings*** carries the
+selection strategy (single, priority fallback, quota-aware, round-robin, least-used, combined)
+plus the legacy console/SMTP switch used only when no provider rows exist. Render Free blocks
+outbound SMTP on ports 25/465/587, so in production an HTTPS API provider must be enabled.
+Credentials are write-only in the admin (blank keeps the saved value, or the matching
+environment fallback), and every send is recorded as an `EmailDelivery` with per-provider
+attempt history — *accepted by provider* is tracked separately from *delivered* (webhooks).
+See `EMAIL_SYSTEM.md` for provider setup, quotas, webhook URLs and troubleshooting.
 
-| Mode | What happens |
-| --- | --- |
-| Console (default) | the message is written to the application log — nothing leaves the machine |
-| Actual | sent through the SMTP server named in the same row |
-
-Actual needs the from address, host, port, username, password and one of TLS (STARTTLS, port
-587) or SSL (implicit, port 465); `EmailSettingForm` refuses to save the row without them, and
-`notifications/backends.py:build_backend` falls back to the console with a warning rather than
-dialling a half-configured server. The password box is write-only — it never redisplays the
-stored value, an empty box on save means "keep what is there", and the page shows
-"Password in the database: Saved" instead. It is kept in plain text because the sending process
-has to hand it to the server on every send; anyone with read access to the database can therefore read
-it, which is the trade the admin-editable design makes.
-
-`EMAIL_BACKEND` is `notifications.backends.SiteEmailBackend`, which reads the row at the moment
-mail leaves. Flipping the switch in the admin changes what the next message does, with no restart.
-Every message reaches it through a `Notification` row: order confirmations, password resets and
-change-password codes all take the same path, so the console output lands in one place whichever
-process performs the send.
+`EMAIL_BACKEND` is `notifications.backends.SiteEmailBackend`, which routes Django's own mail
+through the same dispatcher; queued order, reset, OTP and welcome mail reaches it through
+`Notification` rows linked 1:1 to their deliveries. Changing providers or strategy in the admin
+takes effect on the next message, with no restart.
 
 **Nothing is sent until it is written down.** Django-Q is configured in
 `flame_grill/settings.py` (`Q_CLUSTER`) with its ORM broker, so queued tasks live in the same

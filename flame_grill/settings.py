@@ -218,6 +218,20 @@ EMAIL_BACKEND = "notifications.backends.SiteEmailBackend"
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Flame & Grill <orders@flameandgrill.local>")
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 
+# --- Multi-provider email (Mailjet / Mailtrap / Brevo over HTTPS) -------------------------
+# Render Free blocks outbound SMTP on 25/465/587, so the REST API providers are the
+# default path there. Credentials live on ProviderConfig rows (Admin -> Email
+# providers, write-only); the environment variables below are the fallback used when
+# a DB credential field is blank, so Render can provision keys without the admin UI.
+# Internal quotas are likewise admin-configured — never hardcoded from a provider's
+# advertised free tier, which changes by plan/account.
+EMAIL_PROVIDER_TIMEOUT = env.int("EMAIL_PROVIDER_TIMEOUT", default=EMAIL_TIMEOUT)
+EMAIL_QUOTA_TIMEZONE = env("EMAIL_QUOTA_TIMEZONE", default="Asia/Dhaka")
+MAILJET_API_KEY = env("MAILJET_API_KEY", default="")
+MAILJET_API_SECRET = env("MAILJET_API_SECRET", default="")
+MAILTRAP_API_TOKEN = env("MAILTRAP_API_TOKEN", default="")
+BREVO_API_KEY = env("BREVO_API_KEY", default="")
+
 # --- Django-Q task queue ---------------------------------------------------------------
 # The ORM broker stores queued tasks in PostgreSQL, so no Redis/broker service is needed.
 # `python manage.py qcluster` executes queued tasks and drives the scheduler. Gunicorn does

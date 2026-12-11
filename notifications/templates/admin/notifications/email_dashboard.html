@@ -1,0 +1,86 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div id="content-main">
+  <h2>Email dashboard</h2>
+  <p>
+    Strategy: <strong>{{ setting.get_strategy_display }}</strong>
+    (fallback {% if setting.fallback_enabled %}on{% else %}off{% endif %},
+    uncertain-fallback {% if setting.allow_uncertain_fallback %}on{% else %}off{% endif %}) ·
+    quota timezone {{ setting.quota_timezone }} ·
+    webhook events (24h): {{ webhook_events_24h }}
+  </p>
+
+  <h3>Submitted in the last 24 hours, by delivery status</h3>
+  <table>
+    <thead><tr><th>Status</th><th>Count</th></tr></thead>
+    <tbody>
+    {% for status, total in today_counts.items %}
+      <tr><td>{{ status }}</td><td>{{ total }}</td></tr>
+    {% empty %}
+      <tr><td colspan="2">No deliveries in the last 24 hours.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Providers</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Provider</th><th>Enabled</th><th>Health</th><th>Config valid</th>
+        <th>Today used / quota</th><th>Last success</th><th>Last error</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for provider in providers %}
+      <tr>
+        <td>{{ provider.get_kind_display }}</td>
+        <td>{% if provider.enabled %}yes{% else %}no{% endif %}</td>
+        <td>{{ provider.get_health_status_display }}</td>
+        <td>{% if provider.config_valid %}yes{% else %}no{% endif %}</td>
+        <td>{% if provider.daily_quota %}{{ provider.daily_used }} / {{ provider.daily_quota }}{% else %}unlimited (internal){% endif %}</td>
+        <td>{{ provider.last_success_at|default:"—" }}</td>
+        <td>{{ provider.last_error|truncatechars:80 }}</td>
+        <td><a href="{% url 'admin:notifications_providerconfig_test_email' provider.pk %}">Send test email</a></td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8">No providers configured yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Django-Q / worker health</h3>
+  <table>
+    <tbody>
+      <tr><th scope="row">Sync mode (tasks run in-request)</th><td>{{ health.sync_mode }}</td></tr>
+      <tr><th scope="row">Workers configured</th><td>{{ health.workers_configured }}</td></tr>
+      <tr><th scope="row">Last task finished (any)</th><td>{{ health.last_task_finished_at|default:"never observed" }}</td></tr>
+      <tr><th scope="row">Last notification sweep finished</th><td>{{ health.last_sweep_finished_at|default:"never observed" }}</td></tr>
+      <tr><th scope="row">Next sweep due</th><td>{{ health.next_sweep_at|default:"—" }}</td></tr>
+      <tr><th scope="row">Worker observed in last 5 minutes</th><td>{% if health.worker_recently_observed %}yes{% else %}no{% endif %}</td></tr>
+      <tr><th scope="row">Pending notifications</th><td>{{ health.pending_notifications }}</td></tr>
+      <tr><th scope="row">Pending deliveries</th><td>{{ health.pending_deliveries }}</td></tr>
+      <tr><th scope="row">Unknown-outcome deliveries</th><td>{{ health.unknown_deliveries }}</td></tr>
+      <tr><th scope="row">Failed tasks (24h)</th><td>{{ health.failed_tasks_24h }}</td></tr>
+      <tr><th scope="row">Successful tasks (24h)</th><td>{{ health.successful_tasks_24h }}</td></tr>
+    </tbody>
+  </table>
+  <p>
+    A recently finished task means a worker ran recently; it is not a live heartbeat.
+    On Render Free the service sleeps when idle and queued mail resumes on the next request.
+  </p>
+
+  <h3>Recent errors</h3>
+  <ul>
+  {% for delivery in recent_errors %}
+    <li>
+      <a href="{% url 'admin:notifications_emaildelivery_change' delivery.pk %}">{{ delivery.delivery_uuid }}</a>
+      — {{ delivery.get_status_display }} to {{ delivery.recipient }}: {{ delivery.last_error|truncatechars:120 }}
+    </li>
+  {% empty %}
+    <li>No failed, bounced, rejected or unknown deliveries.</li>
+  {% endfor %}
+  </ul>
+</div>
+{% endblock %}

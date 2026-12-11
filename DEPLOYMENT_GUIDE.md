@@ -340,6 +340,18 @@ own service:
    machine with `DATABASE_URL` pointing at Neon. On the free plan the bundled scheduler normally
    handles it; there is no Render Shell to run it in.
 
+## Email providers (multi-provider system)
+
+Mail leaves through per-provider rows managed in **Admin → Email providers**
+(Mailjet, Mailtrap and Brevo over HTTPS, plus optional SMTP and a development
+console transport). On Render Free an HTTPS API provider must be the enabled
+path — outbound SMTP is blocked. The full setup (verified sender/domain per
+provider, internal quotas, strategies, webhooks, troubleshooting) lives in
+`EMAIL_SYSTEM.md`. After deploying migration `0005`, check Email providers
+before the next order: existing SMTP setups carry over enabled from the old
+Email Settings row, everything else starts disabled (console enabled only
+when no complete SMTP setup existed).
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
@@ -353,8 +365,9 @@ own service:
 | qcluster dies with an out-of-memory kill on the free plan | Keep `WEB_CONCURRENCY=1` and `Q_CLUSTER_WORKERS=1`; restart the service. If it persists, the free 512 MB instance is too small for the queue and needs a paid plan |
 | `DisallowedHost` | Add the domain to `ALLOWED_HOSTS`; Render's hostname is added automatically |
 | CSRF failures on a custom domain | Add the full `https://...` origin to `CSRF_TRUSTED_ORIGINS` |
-| Emails print to the log instead of sending | **Admin → Email settings** is in Console mode. On the free plan that is required: Render blocks SMTP ports `465`/`587`. Use an HTTPS email API or a paid instance for real mail |
-| SMTP in Actual mode times out on the free plan | Expected: outbound SMTP is blocked on Free web services; keep Console mode or upgrade the service |
+| Emails print to the log instead of sending | The **console provider** is the only enabled one under **Admin → Email providers** (attempt history shows `console`). Enable a REST API provider (Mailjet/Mailtrap/Brevo) with its credentials, sender and internal quota; Render Free blocks SMTP ports `25`/`465`/`587`. See `EMAIL_SYSTEM.md` |
+| SMTP times out | Expected on Free web services (ports `25`/`465`/`587` blocked), and port `25` is blocked on paid plans too. Use an HTTPS API provider on Free, or ports `465`/`587` on a paid instance |
+| Email deliveries stuck `pending`/`deferred` | Check **Admin → Email deliveries → Email dashboard**: provider quota (deferred), provider health, and the Django-Q section. Tests/manual sweep: `python manage.py dispatch_notifications` and `python manage.py dispatch_email_deliveries` |
 | Free service slow on first request | Render free web services sleep after 15 minutes; see `KEEP_ALIVE_SOLUTION.md` |
 
 ## Quick reference

@@ -1,0 +1,14 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div id="content-main">
+  <h2>Send test email via {{ provider.get_kind_display }}</h2>
+  <p>This sends one real email through this provider only (counted against its internal quota) and records the attempt.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <input type="submit" value="Send test email" class="default">
+  </form>
+</div>
+{% endblock %}

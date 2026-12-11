@@ -58,6 +58,19 @@ services:
       # Keep qcluster's stdout unbuffered so its logs show up in Render promptly.
       - key: PYTHONUNBUFFERED
         value: "1"
+      # Email: Render Free blocks outbound SMTP (25/465/587), so configure a REST API
+      # provider (Admin -> Email providers) in production. These env vars are only the
+      # credential fallback when the DB fields are blank; set the ones you use.
+      - key: MAILJET_API_KEY
+        sync: false
+      - key: MAILJET_API_SECRET
+        sync: false
+      - key: MAILTRAP_API_TOKEN
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_QUOTA_TIMEZONE
+        value: "Asia/Dhaka"
 
   # --- Paid asynchronous mode -----------------------------------------------------------
   # Free instances have no Background Worker, which is why the default above bundles

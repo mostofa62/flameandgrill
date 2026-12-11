@@ -8,6 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from foods.models import Order, SiteSetting
+from notifications.outbox import queue_welcome_email
 
 from .forms import ProfileForm, RegisterForm, SetupSuperUserForm, StorefrontPasswordChangeForm
 from .groups import make_customer
@@ -22,6 +23,10 @@ def register(request):
     if request.method == "POST" and form.is_valid():
         user = form.save()
         make_customer(user)
+        # Welcome mail is queued after commit like every other transactional
+        # email: a provider failure is recorded in the admin, never allowed
+        # to roll back or break a registration that already succeeded.
+        transaction.on_commit(lambda: queue_welcome_email(user))
         login(request, user)
         messages.success(
             request, f"Welcome to {SiteSetting.get_solo().site_name}, {user.get_short_name()}!"

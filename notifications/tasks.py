@@ -6,7 +6,8 @@ from django.db import transaction
 from django.utils import timezone
 from django_q.tasks import async_task
 
-from .models import Notification
+from .dispatcher import deliver as deliver_outbox_delivery
+from .models import EmailDelivery, Notification
 from .sending import send_notification
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 MAX_PER_SWEEP = 50
 
 DELIVER_TASK = "notifications.tasks.deliver_notification"
+DELIVER_EMAIL_TASK = "notifications.tasks.deliver_email_delivery"
 
 
 def deliver_notification(pk):
@@ -27,7 +29,7 @@ def deliver_notification(pk):
     try:
         send_notification(notification)
     except Exception as exc:
-        notification.record_failure(exc)
+        notification.record_failure(exc, permanent=getattr(exc, "permanent", False))
         logger.warning(
             "Notification %s failed on attempt %s of %s: %s",
             pk,
@@ -77,4 +79,40 @@ def dispatch_due_notifications():
         async_task(DELIVER_TASK, pk)
     if due:
         logger.info("Sweep handed %s due notification(s) to the workers.", len(due))
+    return len(due)
+
+
+def deliver_email_delivery(pk):
+    """Send one unlinked EmailDelivery (direct ``django.core.mail`` mail) once.
+
+    The dispatcher claims the row itself, so this stays a thin worker entry
+    point; the outcome is recorded on the delivery and its attempts.
+    """
+    delivery = EmailDelivery.objects.filter(pk=pk).first()
+    if delivery is None:
+        return False
+    outcome = deliver_outbox_delivery(delivery, ignore_schedule=True)
+    return outcome.accepted
+
+
+def dispatch_due_deliveries():
+    """Sweep for deliveries with no Notification row (direct mail-API sends).
+
+    Linked deliveries are swept through their Notification instead, so the
+    two schedules can never double-send the same message. Unknown outcomes
+    are deliberately not swept: they need a human (or a webhook) to reconcile.
+    """
+    due = list(
+        EmailDelivery.objects.filter(
+            notification__isnull=True,
+            status__in=[EmailDelivery.PENDING, EmailDelivery.RETRYING, EmailDelivery.DEFERRED],
+            next_attempt_at__lte=timezone.now(),
+        )
+        .order_by("next_attempt_at")
+        .values_list("pk", flat=True)[:MAX_PER_SWEEP]
+    )
+    for pk in due:
+        async_task(DELIVER_EMAIL_TASK, pk)
+    if due:
+        logger.info("Sweep handed %s due email deliver%s to the workers.", len(due), "y" if len(due) == 1 else "ies")
     return len(due)
