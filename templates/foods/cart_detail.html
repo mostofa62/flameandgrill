@@ -15,8 +15,8 @@
       {% for line in cart_items %}
         <div class="cart-line">
           <a class="cart-line-thumb" href="{{ line.food.get_absolute_url }}">
-            {% if line.food.image_url %}
-              <img src="{{ line.food.image_url }}" alt="{{ line.food.name }}">
+            {% if line.food.thumbnail_url %}
+              <img src="{{ line.food.thumbnail_url }}" alt="{{ line.food.name }}">
             {% else %}
               <img src="{% static 'images/logo.svg' %}" alt="">
             {% endif %}

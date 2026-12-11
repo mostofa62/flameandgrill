@@ -36,6 +36,16 @@ services:
       # postgresql://user:password@ep-name.region.aws.neon.tech/flameandgrill?sslmode=require
       - key: DATABASE_URL
         sync: false
+      # ImageKit product photos (dashboard -> Developer -> API keys). Set both in the
+      # Render dashboard; empty means uploads stay on the ephemeral local disk.
+      - key: IMAGEKIT_PRIVATE_KEY
+        sync: false
+      - key: IMAGEKIT_URL_ENDPOINT
+        sync: false
+      # Flip to false there to switch new uploads back to regular local media
+      # (ImageKit-hosted photos keep being served); empty = auto from the keys above.
+      - key: IMAGEKIT_ENABLED
+        sync: false
       # qcluster runs in this service; the web process only enqueues.
       - key: Q_CLUSTER_SYNC
         value: "false"

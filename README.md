@@ -611,15 +611,34 @@ admin at `/accounts/setup/` (only until the first superuser exists; optionally p
 Keep **Email settings** on Console (or add an HTTPS email-provider backend) until the web service is
 upgraded.
 
-WhiteNoise serves the collected static files. Uploaded media goes to `MEDIA_ROOT`
-(`media/`), which is ephemeral on Render — move it to object storage before relying on admin
-uploads in production.
+WhiteNoise serves the collected static files. Uploaded media (dish and category photos) goes to
+**ImageKit** when `IMAGEKIT_PRIVATE_KEY` and `IMAGEKIT_URL_ENDPOINT` are both set — see
+`flame_grill/imagekit_storage.py`, a custom Django storage backend built on the `imagekitio`
+SDK, so the admin upload, templates and `image.url` are unchanged and files survive Render
+redeploys (the local `media/` disk is ephemeral there). Get the two values from the ImageKit
+dashboard (*Developer → API keys* and the account's URL endpoint); the private key is a server
+secret for `.env` / the Render dashboard only, never client-side code. Setting only one of the
+pair fails startup with a clear message; setting neither keeps the local-disk behaviour below,
+which is what development and tests use. `IMAGEKIT_FOLDER` optionally namespaces uploads inside
+the library (e.g. `flameandgrill` → `/flameandgrill/foods/…`). Photos uploaded before ImageKit
+was enabled keep their `foods/…` names and keep being served locally until
+`python manage.py migrate_media_to_imagekit` (add `--dry-run` to preview) uploads them and
+repoints their rows.
 
-Nothing in front of Django holds those files: WhiteNoise only knows the static folder, so
-`flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto `django.views.static.serve` with
-`MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL` carries the routed prefix when
-`SITE_PATH_PREFIX` is set, while the URLconf matches the already-stripped `media/` — which is why
-the two live in separate settings.
+**Switching between ImageKit and regular media is an env-var decision**
+(`IMAGEKIT_ENABLED`, restart/redeploy after changing it): unset means ImageKit when both keys
+are set; `false` sends new uploads to regular local `media/` while photos already on ImageKit
+keep being served from the CDN (the `HybridMediaStorage` fallback — without it they would 404
+locally); `true` forces ImageKit and requires both keys. Switching local → ImageKit is always
+safe for existing photos (they keep resolving locally until migrated); switching back keeps
+old ImageKit photos visible, but remember regular-media uploads are ephemeral on Render.
+
+With ImageKit off, nothing in front of Django holds those files: WhiteNoise only knows the
+static folder, so `flame_grill/urls.py` maps `MEDIA_PATH` (`media/`) onto
+`django.views.static.serve` with `MEDIA_ROOT` as the document root, in every mode. `MEDIA_URL`
+carries the routed prefix when `SITE_PATH_PREFIX` is set, while the URLconf matches the
+already-stripped `media/` — which is why the two live in separate settings. That route is kept
+even with ImageKit on, for any legacy local files not yet migrated.
 
 ## Management commands
 
@@ -633,6 +652,8 @@ the two live in separate settings.
   periodic cleanup schedule does this automatically while `qcluster` runs). `--success-hours`,
   `--failure-hours` and `--dry-run` override the environment values for one run.
 - `seed_menu` — idempotent (uses `update_or_create`) category and dish seeding
+- `migrate_media_to_imagekit [--dry-run]` — uploads existing local dish/category photos to
+  ImageKit and repoints their rows (requires the `IMAGEKIT_*` env vars; safe to re-run)
 - `seed_groups` — creates the `customer` and `customer manager` groups and their permissions;
   `--make-manager EMAIL` (repeatable) puts an existing account in the menu-only manager group
   and sets `is_staff`; `--demo` also creates the throwaway accounts described above
@@ -678,13 +699,17 @@ tables, and `foods.0006_accounts_app` no-ops because there is no `foods_user` to
 
 ## Notes
 
-- Product photos are uploaded to `MEDIA_ROOT` (`media/`) and served back through the `media/`
-  route in `flame_grill/urls.py`; dish cards fall back to the logo artwork in
-  `static/images/logo.svg` when a dish has no image. The admin dish list shows the same
-  picture as a 46px `Photo` column (`FoodAdmin.thumb`), sized by the CSS in
-  `templates/admin/base_site.html`. Nothing resizes the upload — every view asks for the
-  original file — so a batch of phone-camera photos makes that list heavy; thumbnailing is
-  the first thing to add if the menu grows.
+- Product photos are uploaded to ImageKit when `IMAGEKIT_*` is configured (see
+  `flame_grill/imagekit_storage.py`) and to `MEDIA_ROOT` (`media/`) otherwise, served back
+  through the `media/` route in `flame_grill/urls.py`; dish cards fall back to the logo
+  artwork in `static/images/logo.svg` when a dish has no image. The admin dish list shows the
+  same picture as a 46px `Photo` column (`FoodAdmin.thumb`), sized by the CSS in
+  `templates/admin/base_site.html`. On ImageKit, `Food.thumbnail_url` (200px),
+  `Food.card_image_url` (800px) and `Food.detail_image_url` (1600px) ask the CDN for resized
+  `q-auto,f-auto` copies, so a batch of phone-camera photos stays light; on local disk they
+  fall back to the original file. Replacing a photo in the admin leaves the previous file in
+  ImageKit (as local disk always did) — clear it from the dashboard if it matters, or use the
+  field's *Clear* checkbox, which deletes through the storage backend.
 - `staticfiles/` is only needed when `DEBUG=false` with whitenoise manifest storage.
 - `users.User` is created in `users/migrations/0001_initial.py`, not a later one, for the
   same `admin.LogEntry` reason as above; `foods/migrations/0001_initial.py` therefore
@@ -697,4 +722,5 @@ tables, and `foods.0006_accounts_app` no-ops because there is no `foods_user` to
   accounts out of Django's default `auth_user` + `foods_profile` onto a custom model
   (hashes, names, phones, staff flags and group memberships included) and dropped the
   retired tables; `0006` then moved them again, into their own app.
-- No automated tests yet; `foods/tests.py` is the untouched scaffold.
+- Automated tests so far cover the ImageKit storage backend and the media migration command
+  (`foods/test_imagekit_storage.py`, SDK client faked — no network or real keys needed).

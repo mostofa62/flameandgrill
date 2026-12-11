@@ -286,9 +286,20 @@ own service:
 - `collectstatic` writes to `staticfiles/`; WhiteNoise serves it in production.
 - `STATIC_URL` is `/static/` at the domain root, or `/<SITE_PATH_PREFIX>/static/` behind a
   prefix-stripping proxy.
-- Admin uploads go to `MEDIA_ROOT` (`media/`). Render's filesystem is **ephemeral**, so files
-  disappear on redeploy. Use S3/Cloudinary or another object store before relying on uploads in
-  production.
+- Admin uploads (dish/category photos) go to **ImageKit** when `IMAGEKIT_PRIVATE_KEY` and
+  `IMAGEKIT_URL_ENDPOINT` are both set in the dashboard (free account:
+  imagekit.io → *Developer → API keys*); `flame_grill/imagekit_storage.py` is the Django
+  storage backend behind it, and the private key must stay a server-side secret. Set it up
+  before relying on uploads in production, because Render's filesystem is **ephemeral** —
+  files left in `MEDIA_ROOT` (`media/`, the fallback when the two vars are empty) disappear
+  on redeploy. After enabling ImageKit, run `python manage.py migrate_media_to_imagekit`
+  once (from a shell against the same database) to upload any photos already on disk;
+  `--dry-run` previews it. `IMAGEKIT_FOLDER` optionally namespaces the library folder.
+- **Switching back to regular media:** set `IMAGEKIT_ENABLED=false` in the dashboard (keys
+  can stay in place) and redeploy/restart. New uploads then go to local `media/` — ephemeral
+  on Render, so treat that mode as temporary — while photos already on ImageKit keep being
+  served from the CDN. `IMAGEKIT_ENABLED=true` forces ImageKit (both keys required); empty
+  means auto from whether the keys are set.
 
 ## Logging and health
 

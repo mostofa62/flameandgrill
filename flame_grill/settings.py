@@ -140,8 +140,57 @@ USE_TZ = True
 STATIC_URL = f"{SITE_PATH_PREFIX}/static/" if SITE_PATH_PREFIX else "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# Product/category photos: ImageKit (https://imagekit.io) or regular local media, switchable
+# by env var alone (restart/redeploy after changing it in .env or the Render dashboard):
+#   IMAGEKIT_ENABLED unset  -> ImageKit when both keys below are set, else regular media
+#   IMAGEKIT_ENABLED=false  -> regular local media for new uploads (photos already on ImageKit
+#                              keep being served from the CDN; see HybridMediaStorage)
+#   IMAGEKIT_ENABLED=true   -> ImageKit; both keys are then required
+# The private key is server-only — never expose it to the browser. Get both keys from
+# Dashboard -> Developer -> API keys / URL endpoints. Both-or-neither is enforced so a
+# half-filled .env fails loudly instead of silently falling back to ephemeral disk.
+def _resolve_imagekit_enabled(raw_value, private_key, url_endpoint):
+    if bool(private_key) != bool(url_endpoint):
+        raise ImproperlyConfigured(
+            "Set both IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT (ImageKit dashboard -> "
+            "Developer -> API keys), or neither to store uploads on the local filesystem."
+        )
+    configured = bool(private_key and url_endpoint)
+    if raw_value is None or str(raw_value).strip() == "":
+        return configured
+    value = str(raw_value).strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        enabled = True
+    elif value in {"0", "false", "no", "off"}:
+        enabled = False
+    else:
+        raise ImproperlyConfigured(f"IMAGEKIT_ENABLED must be true or false, got {raw_value!r}.")
+    if enabled and not configured:
+        raise ImproperlyConfigured(
+            "IMAGEKIT_ENABLED=true requires both IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT."
+        )
+    return enabled
+
+
+IMAGEKIT_PRIVATE_KEY = env("IMAGEKIT_PRIVATE_KEY", default="")
+IMAGEKIT_URL_ENDPOINT = env("IMAGEKIT_URL_ENDPOINT", default="")
+# Optional namespace folder inside the ImageKit library, e.g. "flameandgrill" -> /flameandgrill/foods/...
+IMAGEKIT_FOLDER = env("IMAGEKIT_FOLDER", default="")
+IMAGEKIT_ENABLED = _resolve_imagekit_enabled(
+    env("IMAGEKIT_ENABLED", default=""), IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT
+)
+
+_DEFAULT_STORAGE_BACKEND = (
+    "flame_grill.imagekit_storage.ImageKitStorage"
+    if IMAGEKIT_ENABLED
+    else "flame_grill.imagekit_storage.HybridMediaStorage"
+    if IMAGEKIT_URL_ENDPOINT
+    else "django.core.files.storage.FileSystemStorage"
+)
+
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": _DEFAULT_STORAGE_BACKEND},
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"
         if not DEBUG

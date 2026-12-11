@@ -124,6 +124,10 @@ class Category(models.Model):
     def get_absolute_url(self):
         return reverse("foods:category_detail", args=[self.slug])
 
+    @property
+    def image_url(self):
+        return self.image.url if self.image else None
+
 
 class Food(models.Model):
     category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name="foods")
@@ -153,7 +157,33 @@ class Food(models.Model):
 
     @property
     def image_url(self):
+        """The full-size photo: an ImageKit CDN URL, or the local media URL on disk."""
         return self.image.url if self.image else None
+
+    def _transformed_image_url(self, width):
+        """ImageKit-resized URL at ``width``, falling back to the original when the
+        active storage backend (local disk) cannot transform."""
+        if not self.image:
+            return None
+        transformed_url = getattr(self.image.storage, "transformed_url", None)
+        if transformed_url is not None:
+            return transformed_url(self.image.name, width=width)
+        return self.image.url
+
+    @property
+    def thumbnail_url(self):
+        """Small copy for the admin list and cart/order thumbnails (200px)."""
+        return self._transformed_image_url(width=200)
+
+    @property
+    def card_image_url(self):
+        """Menu-card copy (800px) — phone photos are far bigger than a card needs."""
+        return self._transformed_image_url(width=800)
+
+    @property
+    def detail_image_url(self):
+        """Dish-page copy (1600px) — large enough to fill the page, not the original."""
+        return self._transformed_image_url(width=1600)
 
 
 class Order(models.Model):
