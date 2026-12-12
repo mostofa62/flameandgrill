@@ -330,6 +330,32 @@ class AdminSmokeTests(TestCase):
         )
         self.assertEqual(queryset.count(), 0)
 
+    def test_test_sender_is_linked_from_admin_lists(self):
+        # Regression: the test sender/dashboard pages existed but had no link
+        # from any changelist, so they were unreachable by navigation.
+        from django.contrib.admin.sites import site as admin_site
+        from django.template.loader import get_template
+
+        from notifications.admin import EmailSettingAdmin, ProviderConfigAdmin, test_sender_url
+
+        for template_name in (
+            "admin/notifications/emaildelivery/change_list.html",
+            "admin/notifications/notification/change_list.html",
+        ):
+            template = get_template(template_name)
+            self.assertIn("notifications_emaildelivery_test_sender", template.template.source)
+
+        provider = ProviderConfig.objects.get(kind="brevo")
+        provider_admin = ProviderConfigAdmin(ProviderConfig, admin_site)
+        self.assertIn("test_sender_link", provider_admin.list_display)
+        self.assertIn("test-sender", str(provider_admin.test_sender_link(provider)))
+        self.assertIn(f"provider={provider.pk}", str(provider_admin.test_sender_link(provider)))
+
+        setting_admin = EmailSettingAdmin(EmailSetting, admin_site)
+        self.assertIn("test_sender_link", setting_admin.readonly_fields)
+        self.assertIn("test-sender", str(setting_admin.test_sender_link(EmailSetting.get_solo())))
+        self.assertEqual(test_sender_url(provider), reverse("admin:notifications_emaildelivery_test_sender") + f"?provider={provider.pk}")
+
     def test_email_dashboard_renders(self):
         with patch(
             "django.test.client.store_rendered_templates",

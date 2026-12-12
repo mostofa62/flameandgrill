@@ -7,8 +7,9 @@ from django.contrib import admin
 from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from solo.admin import SingletonModelAdmin
 
 from .dispatcher import normalized_message
@@ -27,6 +28,13 @@ from .models import (
 from .task_logs import record_log
 
 logger = logging.getLogger(__name__)
+
+
+def test_sender_url(provider=None):
+    url = reverse("admin:notifications_emaildelivery_test_sender")
+    if provider is not None and getattr(provider, "pk", None):
+        url = f"{url}?provider={provider.pk}"
+    return url
 
 
 def _short(value, length=24):
@@ -125,7 +133,7 @@ class EmailSettingAdmin(SingletonModelAdmin):
     """The one place mail routing is configured: strategy first, legacy SMTP as fallback."""
 
     form = EmailSettingForm
-    readonly_fields = ("password_state", "round_robin_counter")
+    readonly_fields = ("password_state", "round_robin_counter", "test_sender_link")
     fieldsets = (
         (
             "Delivery strategy (multi-provider)",
@@ -138,6 +146,7 @@ class EmailSettingAdmin(SingletonModelAdmin):
                     "max_provider_attempts",
                     "quota_timezone",
                     "round_robin_counter",
+                    "test_sender_link",
                 ),
                 "description": (
                     "REST API providers (Mailjet/Mailtrap/Brevo/Gmail) are the default path on Render Free, "
@@ -179,6 +188,13 @@ class EmailSettingAdmin(SingletonModelAdmin):
     def password_state(self, obj):
         return "Saved" if obj.password_is_set else "Not saved yet"
 
+    @admin.display(description="Test email sender")
+    def test_sender_link(self, obj):
+        return format_html(
+            '<a href="{}">Compose &amp; send a test email</a>',
+            test_sender_url(),
+        )
+
 
 @admin.register(ProviderConfig)
 class ProviderConfigAdmin(admin.ModelAdmin):
@@ -195,6 +211,7 @@ class ProviderConfigAdmin(admin.ModelAdmin):
         "daily_remaining_display",
         "last_success_at",
         "last_checked_at",
+        "test_sender_link",
     )
     list_filter = ("kind", "enabled", "health_status", "config_valid", "integration_type")
     search_fields = ("sender_email", "kind")
@@ -221,7 +238,7 @@ class ProviderConfigAdmin(admin.ModelAdmin):
             "API credentials (write-only)",
             {
                 "fields": ("api_key", "api_secret", "api_token"),
-                "description": "Blank keeps the saved value, or falls back to the MAILJET_*/MAILTRAP_*/BREVO_* environment variable.",
+                "description": "Blank keeps the saved value, or falls back to the MAILJET_*/MAILTRAP_*/BREVO_*/GOOGLE_* environment variable. For Gmail these three boxes are OAuth client ID / client secret / refresh token.",
             },
         ),
         (
@@ -254,6 +271,10 @@ class ProviderConfigAdmin(admin.ModelAdmin):
             {"fields": ("health_status", "config_valid", "last_error", "last_success_at", "last_checked_at", "rate_limited_until", "created_at", "updated_at")},
         ),
     )
+
+    @admin.display(description="Test email")
+    def test_sender_link(self, obj):
+        return format_html('<a href="{}">Send test</a>', test_sender_url(obj))
 
     @admin.display(description="Daily quota left")
     def daily_remaining_display(self, obj):
@@ -319,7 +340,7 @@ class ProviderConfigAdmin(admin.ModelAdmin):
     def test_email_view(self, request, provider_id):
         """Per-provider test shortcut → the unified compose-and-test sender."""
         provider = get_object_or_404(ProviderConfig, pk=provider_id)
-        return redirect(f"/admin/notifications/emaildelivery/test-sender/?provider={provider.pk}")
+        return redirect(test_sender_url(provider))
 
     def _send_test(self, provider, delivery):
         return send_test_via_provider(provider, delivery)
