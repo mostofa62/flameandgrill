@@ -454,6 +454,152 @@ class AdminSmokeTests(TestCase):
         self.assertEqual(log.details[0]["provider"], "brevo")
 
 
+class CredentialFormTests(TestCase):
+    """Secret boxes are write-only (always blank) — these pin keep/replace/clear semantics."""
+
+    def _provider_form_data(self, provider, **overrides):
+        data = {
+            "kind": provider.kind,
+            "integration_type": provider.integration_type,
+            "sender_email": "orders@example.com",
+            "sender_name": "Flame & Grill",
+            "priority": "10",
+            "api_key": "",
+            "api_secret": "",
+            "api_token": "",
+            "smtp_host": "",
+            "smtp_port": "587",
+            "smtp_username": "",
+            "smtp_password": "",
+            "smtp_timeout": "15",
+            "webhook_secret": "",
+            "hourly_quota": "",
+            "daily_quota": "",
+            "monthly_quota": "",
+            "safety_margin_percent": "0",
+            "hourly_used": "0",
+            "daily_used": "0",
+            "monthly_used": "0",
+            "hourly_reserved": "0",
+            "daily_reserved": "0",
+            "monthly_reserved": "0",
+            "health_status": "unknown",
+            "last_error": "",
+        }
+        data.update(overrides)
+        return data
+
+    def test_secret_widgets_never_render_and_block_autofill(self):
+        from notifications.forms import EmailSettingForm, ProviderConfigForm
+
+        for field_name in ("api_key", "api_secret", "api_token", "smtp_password", "webhook_secret"):
+            widget = ProviderConfigForm.base_fields[field_name].widget
+            self.assertFalse(widget.render_value, field_name)
+            self.assertEqual(widget.attrs.get("autocomplete"), "new-password", field_name)
+        widget = EmailSettingForm.base_fields["password"].widget
+        self.assertFalse(widget.render_value)
+        self.assertEqual(widget.attrs.get("autocomplete"), "new-password")
+
+    def test_blank_secret_boxes_keep_saved_values(self):
+        from notifications.forms import ProviderConfigForm
+
+        provider = configure_provider("mailjet")
+        provider.api_key = "saved-key"
+        provider.api_secret = "saved-secret"
+        provider.save()
+        form = ProviderConfigForm(data=self._provider_form_data(provider), instance=provider)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        provider.refresh_from_db()
+        self.assertEqual(provider.api_key, "saved-key")
+        self.assertEqual(provider.api_secret, "saved-secret")
+
+    def test_typed_secret_replaces_and_clear_box_resets(self):
+        from notifications.forms import ProviderConfigForm
+
+        provider = configure_provider("mailjet")
+        provider.api_key = "old-key"
+        provider.api_secret = "old-secret"
+        provider.save()
+
+        form = ProviderConfigForm(
+            data=self._provider_form_data(provider, api_key="new-key", clear_api_secret="on"),
+            instance=provider,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        provider.refresh_from_db()
+        self.assertEqual(provider.api_key, "new-key")
+        self.assertEqual(provider.api_secret, "")
+
+        # Clear + typed in the same submit is ambiguous: reject it, change nothing.
+        form = ProviderConfigForm(
+            data=self._provider_form_data(provider, api_key="another-key", clear_api_key="on"),
+            instance=provider,
+        )
+        self.assertFalse(form.is_valid())
+        provider.refresh_from_db()
+        self.assertEqual(provider.api_key, "new-key")
+
+    def test_credential_state_shows_saved_environment_and_missing(self):
+        from django.contrib.admin.sites import site as admin_site
+
+        from notifications.admin import ProviderConfigAdmin
+
+        model_admin = ProviderConfigAdmin(ProviderConfig, admin_site)
+        brevo = configure_provider("brevo")
+        brevo.api_key = "saved-brevo-key"
+        brevo.save()
+        self.assertIn("API key: saved in database", model_admin.credential_state(brevo))
+        self.assertEqual(model_admin.credentials_summary(brevo), "1 saved")
+
+        mailtrap = configure_provider("mailtrap")
+        mailtrap.api_token = ""
+        mailtrap.save()
+        with override_settings(MAILTRAP_API_TOKEN="env-token"):
+            self.assertIn("API token: environment fallback", model_admin.credential_state(mailtrap))
+            self.assertEqual(model_admin.credentials_summary(mailtrap), "1 env")
+
+        mailjet = configure_provider("mailjet")
+        mailjet.api_key = "saved"
+        mailjet.api_secret = ""
+        mailjet.save()
+        state = model_admin.credential_state(mailjet)
+        self.assertIn("Secret key: not set", state)
+        # Values themselves must never leak into the state display.
+        self.assertNotIn("saved-brevo-key", model_admin.credential_state(brevo))
+
+    def test_email_setting_password_clear_box(self):
+        from notifications.forms import EmailSettingForm
+
+        setting = EmailSetting.get_solo()
+        setting.mode = EmailSetting.CONSOLE
+        setting.password = "smtp-secret"
+        setting.save()
+        form = EmailSettingForm(
+            data={
+                "mode": "console",
+                "from_address": "orders@example.com",
+                "host": "",
+                "port": "587",
+                "username": "",
+                "password": "",
+                "clear_password": "on",
+                "use_tls": "on",
+                "strategy": "priority",
+                "single_provider": "",
+                "fallback_enabled": "on",
+                "max_provider_attempts": "3",
+                "quota_timezone": "Asia/Dhaka",
+            },
+            instance=setting,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        setting.refresh_from_db()
+        self.assertEqual(setting.password, "")
+
+
 class TaskLogTests(TestCase):
     def setUp(self):
         ProviderConfig.objects.all().update(enabled=False)

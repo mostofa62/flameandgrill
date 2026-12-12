@@ -37,6 +37,39 @@ def test_sender_url(provider=None):
     return url
 
 
+# Credential fields relevant per provider kind: (label, model field, effective-value property).
+_CREDENTIAL_FIELDS = {
+    ProviderConfig.MAILJET: [
+        ("API key", "api_key", "effective_api_key"),
+        ("Secret key", "api_secret", "effective_api_secret"),
+    ],
+    ProviderConfig.MAILTRAP: [("API token", "api_token", "effective_api_token")],
+    ProviderConfig.BREVO: [("API key", "api_key", "effective_api_key")],
+    ProviderConfig.GMAIL: [
+        ("Client ID", "api_key", "effective_api_key"),
+        ("Client secret", "api_secret", "effective_api_secret"),
+        ("Refresh token", "api_token", "effective_api_token"),
+    ],
+    ProviderConfig.SMTP: [("SMTP password", "smtp_password", "effective_smtp_password")],
+    ProviderConfig.CONSOLE: [],
+}
+
+
+def _credential_states(provider):
+    """[(label, 'saved' | 'environment' | 'not set')] — presence only, never values."""
+    states = []
+    for label, field_name, effective_name in _CREDENTIAL_FIELDS.get(provider.kind, []):
+        if getattr(provider, field_name, ""):
+            states.append((label, "saved in database"))
+        elif getattr(provider, effective_name, ""):
+            states.append((label, "environment fallback"))
+        else:
+            states.append((label, "not set"))
+    if provider.kind != ProviderConfig.CONSOLE:
+        states.append(("Webhook secret", "saved in database" if provider.webhook_secret else "not set"))
+    return states
+
+
 def _short(value, length=24):
     text = str(value or "")
     return text if len(text) <= length else text[: length - 1] + "…"
@@ -176,6 +209,7 @@ class EmailSettingAdmin(SingletonModelAdmin):
                     "port",
                     "username",
                     "password",
+                    "clear_password",
                     "password_state",
                     "use_tls",
                     "use_ssl",
@@ -208,6 +242,7 @@ class ProviderConfigAdmin(admin.ModelAdmin):
         "priority",
         "health_status",
         "config_valid",
+        "credentials_summary",
         "daily_remaining_display",
         "last_success_at",
         "last_checked_at",
@@ -229,6 +264,7 @@ class ProviderConfigAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
         "quota_summary",
+        "credential_state",
     )
     actions = ("enable_providers", "disable_providers", "validate_providers", "test_providers")
     fieldsets = (
@@ -237,15 +273,23 @@ class ProviderConfigAdmin(admin.ModelAdmin):
         (
             "API credentials (write-only)",
             {
-                "fields": ("api_key", "api_secret", "api_token"),
-                "description": "Blank keeps the saved value, or falls back to the MAILJET_*/MAILTRAP_*/BREVO_*/GOOGLE_* environment variable. For Gmail these three boxes are OAuth client ID / client secret / refresh token.",
+                "fields": (
+                    "credential_state",
+                    "api_key",
+                    "clear_api_key",
+                    "api_secret",
+                    "clear_api_secret",
+                    "api_token",
+                    "clear_api_token",
+                ),
+                "description": "Value boxes are always blank by design (saved secrets are never shown). The Credential state line shows what is saved; type only to replace, or tick a Clear box to remove a saved value.",
             },
         ),
         (
             "SMTP (only for the SMTP provider)",
-            {"fields": ("smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_use_tls", "smtp_use_ssl", "smtp_timeout")},
+            {"fields": ("smtp_host", "smtp_port", "smtp_username", "smtp_password", "clear_smtp_password", "smtp_use_tls", "smtp_use_ssl", "smtp_timeout")},
         ),
-        ("Webhook", {"fields": ("webhook_secret",)}),
+        ("Webhook", {"fields": ("webhook_secret", "clear_webhook_secret")}),
         (
             "Internal quotas (set from your real provider account)",
             {"fields": ("hourly_quota", "daily_quota", "monthly_quota", "safety_margin_percent", "quota_summary")},
@@ -271,6 +315,32 @@ class ProviderConfigAdmin(admin.ModelAdmin):
             {"fields": ("health_status", "config_valid", "last_error", "last_success_at", "last_checked_at", "rate_limited_until", "created_at", "updated_at")},
         ),
     )
+
+    @admin.display(description="Credential state (values never shown)")
+    def credential_state(self, obj):
+        states = _credential_states(obj)
+        if not states:
+            return "No credentials needed."
+        return "; ".join(f"{label}: {state}" for label, state in states)
+
+    @admin.display(description="Credentials")
+    def credentials_summary(self, obj):
+        states = _credential_states(obj)
+        # The webhook secret is optional everywhere; count only provider credentials here.
+        states = [(label, state) for label, state in states if label != "Webhook secret"]
+        if not states:
+            return "—"
+        saved = sum(1 for _label, state in states if state == "saved in database")
+        env = sum(1 for _label, state in states if state == "environment fallback")
+        missing = sum(1 for _label, state in states if state == "not set")
+        parts = []
+        if saved:
+            parts.append(f"{saved} saved")
+        if env:
+            parts.append(f"{env} env")
+        if missing:
+            parts.append(f"{missing} missing")
+        return " · ".join(parts)
 
     @admin.display(description="Test email")
     def test_sender_link(self, obj):

@@ -5,14 +5,49 @@ from .models import EmailSetting, ProviderConfig
 
 SECRET_FIELDS = ("api_key", "api_secret", "api_token", "smtp_password", "webhook_secret")
 
+# Secret boxes are intentionally blank (write-only: values are never rendered
+# back). autocomplete="new-password" stops browsers/password managers from
+# autofilling a previously saved login password into them — which would
+# otherwise silently overwrite the real credential on an unrelated save.
+SECRET_WIDGET_ATTRS = {
+    "autocomplete": "new-password",
+    "data-lpignore": "true",
+    "data-1p-ignore": "true",
+}
+
+
+def secret_widget(help_text):
+    return forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False, attrs=dict(SECRET_WIDGET_ATTRS)),
+        help_text=help_text,
+    )
+
+
+def _apply_secret_clean(cleaned, names, add_error):
+    """Blank = keep saved value; ticked clear box = remove it; typed = replace it."""
+    for name in names:
+        clear_name = f"clear_{name}"
+        if cleaned.pop(clear_name, False):
+            if cleaned.get(name):
+                add_error(clear_name, "Leave the value box empty when clearing, or uncheck this to save the new value.")
+            else:
+                # Keep "" in cleaned_data so the save explicitly clears the column
+                # (environment fallback may still apply afterwards).
+                cleaned[name] = ""
+        elif not cleaned.get(name):
+            # Absent from cleaned_data means the saved row keeps whatever it holds.
+            cleaned.pop(name, None)
+
 
 class EmailSettingForm(forms.ModelForm):
     """Keeps the SMTP secret write-only: the box is for setting a password, never for showing one."""
 
-    password = forms.CharField(
+    password = secret_widget("Leave empty to keep the password already stored. Tick 'Clear saved SMTP password' to remove it.")
+    clear_password = forms.BooleanField(
         required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the password already stored.",
+        label="Clear saved SMTP password",
+        help_text="Removes the stored password (SMTP then needs a new one entered above).",
     )
 
     class Meta:
@@ -26,9 +61,7 @@ class EmailSettingForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if not cleaned.get("password"):
-            # Absent from cleaned_data means the saved row keeps whatever it already holds.
-            cleaned.pop("password", None)
+        _apply_secret_clean(cleaned, ["password"], self.add_error)
         if cleaned.get("mode") == EmailSetting.SMTP:
             for name in ("from_address", "host", "username"):
                 if not cleaned.get(name):
@@ -50,33 +83,26 @@ class EmailSettingForm(forms.ModelForm):
 
 
 class ProviderConfigForm(forms.ModelForm):
-    """All credentials write-only: blank keeps the stored value, never renders it."""
+    """All credentials write-only: blank keeps the stored value, never renders it.
 
-    api_key = forms.CharField(
-        required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the stored value (or the environment fallback).",
-    )
-    api_secret = forms.CharField(
-        required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the stored value (or the environment fallback).",
-    )
-    api_token = forms.CharField(
-        required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the stored value (or the environment fallback).",
-    )
-    smtp_password = forms.CharField(
-        required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the stored value.",
-    )
-    webhook_secret = forms.CharField(
-        required=False,
-        widget=forms.PasswordInput(render_value=False),
-        help_text="Leave empty to keep the stored value. See EMAIL_SYSTEM.md per provider.",
-    )
+    Each secret also has a 'Clear saved …' checkbox: the supported way to
+    reset a credential (after clearing, the environment fallback applies if
+    set). The admin shows a Credential state line (saved / environment /
+    not set) because the boxes themselves are always blank by design.
+    """
+
+    _keep_help = "Leave empty to keep the saved value (or the environment fallback). Tick its Clear box below the field to remove it."
+    api_key = secret_widget(_keep_help)
+    api_secret = secret_widget(_keep_help)
+    api_token = secret_widget(_keep_help)
+    smtp_password = secret_widget("Leave empty to keep the saved value. Tick 'Clear saved SMTP password' to remove it.")
+    webhook_secret = secret_widget("Leave empty to keep the saved value. See EMAIL_SYSTEM.md per provider. Tick 'Clear saved webhook secret' to remove it.")
+
+    clear_api_key = forms.BooleanField(required=False, label="Clear saved API key / client ID")
+    clear_api_secret = forms.BooleanField(required=False, label="Clear saved API secret / client secret")
+    clear_api_token = forms.BooleanField(required=False, label="Clear saved API token / refresh token")
+    clear_smtp_password = forms.BooleanField(required=False, label="Clear saved SMTP password")
+    clear_webhook_secret = forms.BooleanField(required=False, label="Clear saved webhook secret")
 
     class Meta:
         model = ProviderConfig
@@ -84,10 +110,7 @@ class ProviderConfigForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        for name in SECRET_FIELDS:
-            if not cleaned.get(name):
-                # Absent means "keep what is saved" (same pattern as the SMTP password).
-                cleaned.pop(name, None)
+        _apply_secret_clean(cleaned, SECRET_FIELDS, self.add_error)
         if cleaned.get("smtp_use_tls") and cleaned.get("smtp_use_ssl"):
             self.add_error("smtp_use_ssl", "Choose one: STARTTLS or implicit SSL, not both.")
         return cleaned

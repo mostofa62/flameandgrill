@@ -38,7 +38,11 @@ For each provider: create the account, **verify the sending domain/sender in
 the provider dashboard** (every provider rejects mail from unverified
 senders), then in **Admin → Email providers** open the row, enable it, set
 sender email/name, priority, credentials (write-only boxes — blank keeps the
-saved value) and the **internal quotas from your real plan** (hourly/daily/
+saved value, typing replaces it, and each **Clear saved …** checkbox removes
+it; the *Credential state* line and the list's Credentials column show
+saved/environment/not-set without ever displaying a value, and the boxes use
+`autocomplete="new-password"` so browsers don't refill them with a saved
+login password) and the **internal quotas from your real plan** (hourly/daily/
 monthly; blank = no internal limit; `safety_margin_percent` leaves headroom).
 Run **Test provider connection**, then the row's **Send test email** page.
 
