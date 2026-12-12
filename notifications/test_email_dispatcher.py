@@ -277,6 +277,42 @@ class DispatcherTestCase(TestCase):
         kinds = [p.kind for p in ordered_candidates(EmailSetting.get_solo())]
         self.assertEqual(kinds, ["mailjet"])
 
+    def _configure_separate_smtp(self):
+        self.setting.mode = EmailSetting.SMTP
+        self.setting.from_address = "separate@example.com"
+        self.setting.host = "separate-smtp.example.com"
+        self.setting.port = 587
+        self.setting.username = "separate@example.com"
+        self.setting.password = "separate-pass"
+        self.setting.use_tls = True
+        self.setting.use_ssl = False
+        self.setting.save()
+
+    def test_separate_smtp_setting_participates_and_replaces_smtp_row(self):
+        configure_provider("smtp", enabled=True, smtp_host="row-smtp.example.com", smtp_password="row-pass")
+        self._configure_separate_smtp()
+        candidates = ordered_candidates(EmailSetting.get_solo())
+        smtp_candidates = [p for p in candidates if p.kind == "smtp"]
+        self.assertEqual(len(smtp_candidates), 1)
+        self.assertIsNone(smtp_candidates[0].pk)  # the separate setting, not the row
+        self.assertEqual(smtp_candidates[0].smtp_host, "separate-smtp.example.com")
+        self.assertEqual(smtp_candidates[0].priority, 50)
+
+    def test_separate_smtp_setting_sends_when_api_providers_disabled(self):
+        configure_provider("mailjet", enabled=False)
+        configure_provider("mailtrap", enabled=False)
+        configure_provider("brevo", enabled=False)
+        configure_provider("smtp", enabled=False, smtp_host="row-smtp.example.com", smtp_password="row-pass")
+        self._configure_separate_smtp()
+        self.results = {"smtp": accepted("smtp-1")}
+        delivery = make_delivery()
+        with self.stub():
+            outcome = deliver(delivery)
+        self.assertTrue(outcome.accepted)
+        self.assertEqual(outcome.provider_kind, "smtp")
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.attempts_history.first().provider_kind, "smtp")
+
     def test_quota_reservation_and_release_cycle(self):
         configure_provider("mailjet", daily_quota=1)
         provider = ProviderConfig.objects.get(kind="mailjet")

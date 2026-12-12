@@ -1,4 +1,5 @@
 from django import forms
+from django.core.exceptions import ValidationError
 
 from .models import EmailSetting, ProviderConfig
 
@@ -89,4 +90,89 @@ class ProviderConfigForm(forms.ModelForm):
                 cleaned.pop(name, None)
         if cleaned.get("smtp_use_tls") and cleaned.get("smtp_use_ssl"):
             self.add_error("smtp_use_ssl", "Choose one: STARTTLS or implicit SSL, not both.")
+        return cleaned
+
+
+def _provider_label(provider):
+    state = "enabled" if provider.enabled else "disabled"
+    valid, _message = provider.validate_configuration()
+    config = "config valid" if valid else "config incomplete"
+    return f"{provider.get_kind_display()} — {state}, {provider.get_health_status_display()}, {config}"
+
+
+class ProviderChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return _provider_label(obj)
+
+
+class EmailTestForm(forms.Form):
+    """Compose-and-send test mail through one chosen provider (bypasses strategy).
+
+    Any provider row can be picked — including a disabled one, for a direct
+    pre-flight test before enabling it. The send is recorded as a normal
+    test delivery with attempt history and counts against that provider's
+    internal quota like any other submission.
+    """
+
+    PRESETS = [
+        ("none", "Blank (type your own)"),
+        ("plain", "Plain-text sample"),
+        ("html", "HTML sample"),
+    ]
+
+    provider = ProviderChoiceField(
+        queryset=ProviderConfig.objects.none(),
+        help_text="Disabled/incomplete providers can still be test-sent directly; strategy routing is bypassed.",
+    )
+    recipient = forms.EmailField(widget=forms.EmailInput(attrs={"placeholder": "you@example.com"}))
+    cc = forms.CharField(
+        required=False,
+        help_text="Optional, comma-separated addresses.",
+        widget=forms.TextInput(attrs={"placeholder": "cc@example.com"}),
+    )
+    bcc = forms.CharField(
+        required=False,
+        help_text="Optional, comma-separated addresses.",
+        widget=forms.TextInput(attrs={"placeholder": "bcc@example.com"}),
+    )
+    subject = forms.CharField(
+        initial="Test email from Flame & Grill admin",
+        widget=forms.TextInput(attrs={"placeholder": "Subject line"}),
+    )
+    preset = forms.ChoiceField(choices=PRESETS, required=False, initial="none")
+    text_body = forms.CharField(
+        label="Plain-text body",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 7, "placeholder": "Plain-text version of the test email…"}),
+    )
+    html_body = forms.CharField(
+        label="HTML body (optional)",
+        required=False,
+        help_text="Leave empty for a plain-text-only email. Paste full HTML to test the HTML part.",
+        widget=forms.Textarea(attrs={"rows": 9, "placeholder": "<p>Hello from the Flame & Grill test sender…</p>"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["provider"].queryset = ProviderConfig.objects.order_by("priority", "kind")
+
+    def _clean_address_list(self, field_name):
+        raw = self.cleaned_data.get(field_name) or ""
+        values = [part.strip() for part in raw.replace(";", ",").split(",") if part.strip()]
+        for value in values:
+            if "@" not in value:
+                raise ValidationError(f"'{value}' does not look like an email address.")
+        return values
+
+    def clean_cc(self):
+        return self._clean_address_list("cc")
+
+    def clean_bcc(self):
+        return self._clean_address_list("bcc")
+
+    def clean(self):
+        cleaned = super().clean()
+        if not (cleaned.get("text_body") or "").strip() and not (cleaned.get("html_body") or "").strip():
+            if cleaned.get("preset") in (None, "", "none"):
+                self.add_error("text_body", "Write a plain-text or HTML body (or pick a preset).")
         return cleaned

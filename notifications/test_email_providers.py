@@ -22,6 +22,7 @@ from notifications.email_providers.base import ProviderTransportError, classify_
 from notifications.email_providers.brevo import BrevoProvider
 from notifications.email_providers.mailjet import MailjetProvider
 from notifications.email_providers.mailtrap import MailtrapProvider
+from notifications.email_providers.gmail import GmailProvider
 from notifications.email_providers.smtp_provider import ConsoleProvider, SmtpProvider
 from notifications.models import ProviderConfig
 
@@ -38,6 +39,8 @@ def make_config(kind, **kwargs):
         defaults.update(api_key="xkeysib-test")
     elif kind == "mailtrap":
         defaults.update(api_token="mt-token")
+    elif kind == "gmail":
+        defaults.update(api_key="google-client-id", api_secret="google-client-secret", api_token="refresh-token-1")
     elif kind == "smtp":
         defaults.update(
             smtp_host="smtp.example.com",
@@ -193,6 +196,61 @@ class BrevoProviderTests(SimpleTestCase):
         stub_transport(provider, 400, {"code": "invalid_parameter", "message": "Sender not authorized; invalid from address"})
         result = provider.send(sample_message())
         self.assertEqual(result.category, PERMANENT_PROVIDER)
+
+
+class GmailProviderTests(SimpleTestCase):
+    def _sequence_transport(self, provider, send_status=200, send_payload=None, token_status=200):
+        calls = []
+
+        def fake_transport(method, url, headers, body_bytes, timeout=None):
+            calls.append({"method": method, "url": url, "headers": headers, "body": body_bytes})
+            if url.startswith("https://oauth2.googleapis.com/token"):
+                if token_status != 200:
+                    return token_status, json.dumps({"error": "invalid_grant", "error_description": "Token has been expired or revoked."}), {}
+                return 200, json.dumps({"access_token": "ya29.test-token", "expires_in": 3600}), {}
+            if "/messages/send" in url:
+                return send_status, json.dumps(send_payload or {"id": "gmail-msg-1", "threadId": "t-1"}), {}
+            if url.startswith("https://gmail.googleapis.com/gmail/v1/users/me/profile"):
+                return 200, json.dumps({"emailAddress": "orders@example.com", "messagesTotal": 3}), {}
+            raise AssertionError(f"Unexpected URL {url}")
+
+        provider._transport = fake_transport
+        return calls
+
+    def test_send_success_builds_mime_and_uses_token(self):
+        provider = GmailProvider(make_config("gmail"))
+        calls = self._sequence_transport(provider)
+        result = provider.send(sample_message())
+        self.assertTrue(result.accepted)
+        self.assertEqual(result.provider_message_id, "gmail-msg-1")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("grant_type=refresh_token", calls[0]["body"].decode())
+        self.assertEqual(calls[1]["headers"]["Authorization"], "Bearer ya29.test-token")
+        self.assertIn("/users/orders@example.com/messages/send", calls[1]["url"])
+        raw = json.loads(calls[1]["body"].decode())["raw"]
+        mime_text = base64.urlsafe_b64decode(raw).decode("utf-8", "replace")
+        self.assertIn("To: Customer <customer@example.com>", mime_text)
+        self.assertIn("Subject: Your order", mime_text)
+        self.assertIn("X-FG-Delivery-Id: 12345678-1234-5678-1234-567812345678", mime_text)
+        self.assertIn("text/html", mime_text)
+        self.assertIn("<p>HTML body</p>", mime_text)
+        self.assertIn("receipt.txt", mime_text)
+
+    def test_token_rejected_is_permanent_provider_and_never_sends(self):
+        provider = GmailProvider(make_config("gmail"))
+        calls = self._sequence_transport(provider, token_status=400)
+        result = provider.send(sample_message())
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.category, PERMANENT_PROVIDER)
+        self.assertEqual(len(calls), 1)  # token call only; messages.send never attempted
+        self.assertNotIn("refresh-token-1", result.error_message)
+
+    def test_test_connection_reads_profile(self):
+        provider = GmailProvider(make_config("gmail"))
+        self._sequence_transport(provider)
+        ok, message = provider.test_connection()
+        self.assertTrue(ok)
+        self.assertIn("orders@example.com", message)
 
 
 class ClassificationTests(SimpleTestCase):

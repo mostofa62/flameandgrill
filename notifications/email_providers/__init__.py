@@ -18,6 +18,7 @@ from .base import (
     sanitize_error,
 )
 from .brevo import BrevoProvider
+from .gmail import GmailProvider
 from .mailjet import MailjetProvider
 from .mailtrap import MailtrapProvider
 from .smtp_provider import ConsoleProvider, SmtpProvider
@@ -26,6 +27,7 @@ PROVIDER_CLASSES = {
     "mailjet": MailjetProvider,
     "mailtrap": MailtrapProvider,
     "brevo": BrevoProvider,
+    "gmail": GmailProvider,
     "smtp": SmtpProvider,
     "console": ConsoleProvider,
 }
@@ -53,6 +55,7 @@ __all__ = [
     "ProviderTransportError",
     "sanitize_error",
     "BrevoProvider",
+    "GmailProvider",
     "MailjetProvider",
     "MailtrapProvider",
     "SmtpProvider",

@@ -1,0 +1,131 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div id="content-main">
+  <h2>Test email sender</h2>
+  <p>
+    Compose a real test email and send it through <strong>one chosen provider only</strong>
+    (routing strategy is bypassed). Any provider can be picked — including a disabled one —
+    so you can prove a provider works before enabling it. The send counts against that
+    provider&rsquo;s internal quota and is recorded under Email deliveries (category: Test).
+  </p>
+
+  {% if result_delivery %}
+    <div class="messagelist">
+      <ul>
+        <li{% if result_delivery.status == "accepted" %} class="success"{% endif %}>
+          Last test: {{ result_delivery.get_status_display }}
+          via {{ result_delivery.provider.get_kind_display|default:result_delivery.integration_type }}
+          to {{ result_delivery.recipient }}
+          {% if result_delivery.provider_message_id %}— provider message ID <code>{{ result_delivery.provider_message_id }}</code>{% endif %}
+          {% if result_delivery.last_error %}— {{ result_delivery.last_error }}{% endif %}
+          (<a href="{% url 'admin:notifications_emaildelivery_change' result_delivery.pk %}">open delivery record</a>)
+        </li>
+      </ul>
+    </div>
+  {% endif %}
+
+  <form method="post" id="test-email-form">
+    {% csrf_token %}
+    {% if form.errors %}
+      <p class="errornote">Please correct the errors below.</p>
+      {{ form.non_field_errors }}
+    {% endif %}
+    <fieldset class="module aligned">
+      <h2>Provider</h2>
+      <div class="form-row">
+        <div>{{ form.provider.errors }}{{ form.provider.label_tag }}</div>
+        {{ form.provider }}
+        <div class="help">{{ form.provider.help_text }}</div>
+      </div>
+      <div class="form-row">
+        <table>
+        {% for provider in providers %}
+          <tr>
+            <td>{{ provider.get_kind_display }}</td>
+            <td>{% if provider.enabled %}enabled{% else %}disabled{% endif %}</td>
+            <td>{{ provider.get_health_status_display }}</td>
+            <td>{% if provider.config_valid %}config valid{% else %}config incomplete{% endif %}</td>
+            <td><a href="?provider={{ provider.pk }}">use this provider</a></td>
+          </tr>
+        {% endfor %}
+        </table>
+      </div>
+    </fieldset>
+
+    <fieldset class="module aligned">
+      <h2>Message</h2>
+      <div class="form-row">
+        <div>{{ form.recipient.errors }}{{ form.recipient.label_tag }}</div>
+        {{ form.recipient }}
+      </div>
+      <div class="form-row">
+        <div>{{ form.cc.errors }}{{ form.cc.label_tag }}</div>
+        {{ form.cc }}
+        <div class="help">{{ form.cc.help_text }}</div>
+      </div>
+      <div class="form-row">
+        <div>{{ form.bcc.errors }}{{ form.bcc.label_tag }}</div>
+        {{ form.bcc }}
+        <div class="help">{{ form.bcc.help_text }}</div>
+      </div>
+      <div class="form-row">
+        <div>{{ form.subject.errors }}{{ form.subject.label_tag }}</div>
+        {{ form.subject }}
+      </div>
+      <div class="form-row">
+        <div>{{ form.preset.errors }}{{ form.preset.label_tag }}</div>
+        {{ form.preset }}
+        <div class="help">Pick a sample, then edit the boxes below (samples only fill empty boxes).</div>
+      </div>
+      <div class="form-row">
+        <div>{{ form.text_body.errors }}{{ form.text_body.label_tag }}</div>
+        {{ form.text_body }}
+      </div>
+      <div class="form-row">
+        <div>{{ form.html_body.errors }}{{ form.html_body.label_tag }}</div>
+        {{ form.html_body }}
+        <div class="help">{{ form.html_body.help_text }}</div>
+      </div>
+    </fieldset>
+
+    <div class="submit-row">
+      <input type="submit" value="Send test email now" class="default">
+    </div>
+  </form>
+
+  <h2>Recent test emails</h2>
+  <ul>
+  {% for delivery in recent_tests %}
+    <li>
+      <a href="{% url 'admin:notifications_emaildelivery_change' delivery.pk %}">{{ delivery.delivery_uuid }}</a>
+      — {{ delivery.get_status_display }} to {{ delivery.recipient }}
+      via {{ delivery.provider.get_kind_display|default:"?" }}
+      ({{ delivery.created_at }})
+    </li>
+  {% empty %}
+    <li>No test emails sent yet.</li>
+  {% endfor %}
+  </ul>
+</div>
+
+<script>
+(function () {
+  var preset = document.getElementById("id_preset");
+  var textBox = document.getElementById("id_text_body");
+  var htmlBox = document.getElementById("id_html_body");
+  var defaultText = "{{ default_test_text|escapejs }}";
+  var defaultHtml = "{{ default_test_html|escapejs }}";
+  function fill(box, sample) {
+    if (box && !box.value.trim()) { box.value = sample; }
+  }
+  if (preset) {
+    preset.addEventListener("change", function () {
+      if (preset.value === "plain") { fill(textBox, defaultText); }
+      if (preset.value === "html") { fill(textBox, defaultText); fill(htmlBox, defaultHtml); }
+    });
+  }
+})();
+</script>
+{% endblock %}

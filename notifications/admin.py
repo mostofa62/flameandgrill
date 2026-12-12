@@ -13,16 +13,18 @@ from solo.admin import SingletonModelAdmin
 
 from .dispatcher import normalized_message
 from .email_providers import get_provider, sanitize_error
-from .forms import EmailSettingForm, ProviderConfigForm
+from .forms import EmailSettingForm, EmailTestForm, ProviderConfigForm
 from .health import q_cluster_health
 from .models import (
     EmailDelivery,
     EmailDeliveryAttempt,
     EmailSetting,
+    EmailTaskLog,
     Notification,
     ProviderConfig,
     ProviderWebhookEvent,
 )
+from .task_logs import record_log
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,88 @@ def _short(value, length=24):
 
 class TestEmailForm(forms.Form):
     recipient = forms.EmailField(help_text="A test email is sent to this address through this provider only.")
+
+
+DEFAULT_TEST_TEXT = (
+    "Hello from the Flame & Grill test sender.\n\n"
+    "If you can read this plain-text email, the provider accepted and delivered it.\n"
+)
+DEFAULT_TEST_HTML = (
+    "<p>Hello from the <strong>Flame &amp; Grill</strong> test sender.</p>"
+    "<p>If you can read this <em>HTML</em> email, the HTML part works too.</p>"
+)
+
+
+def send_test_via_provider(provider, delivery):
+    """Submit one prepared test delivery through exactly this provider.
+
+    Bypasses strategy/selection (that is the point of a pre-flight test —
+    a disabled provider can be exercised before enabling it), counts
+    against the provider's internal quota, and records the attempt.
+    """
+    from .email_providers import TEMPORARY, ProviderResult
+
+    tz_name = EmailSetting.get_solo().quota_timezone or "Asia/Dhaka"
+    if not ProviderConfig.reserve_quota(provider.pk, tz_name):
+        delivery.status = EmailDelivery.DEFERRED
+        delivery.error_category = "quota"
+        delivery.last_error = "Provider quota exhausted."
+        delivery.provider = provider
+        delivery.integration_type = provider.integration_type
+        delivery.save(update_fields=["status", "error_category", "last_error", "provider", "integration_type", "updated_at"])
+        EmailDeliveryAttempt.objects.create(
+            delivery=delivery, provider=provider, provider_kind=provider.kind, attempt_number=1,
+            finished_at=timezone.now(), result=EmailDeliveryAttempt.QUOTA, error_category="quota",
+            error_detail="Quota exhausted before test send.",
+        )
+        record_log(
+            "Admin test email", "notifications.admin.send_test_via_provider",
+            status=EmailTaskLog.FAILED, due=1, deferred=1,
+            details=[{"delivery_uuid": str(delivery.delivery_uuid), "provider": provider.kind, "result": "quota_exhausted"}],
+        )
+        return delivery
+    started = timezone.now()
+    try:
+        result = get_provider(provider).send(normalized_message(delivery))
+    except Exception as exc:  # pragma: no cover - adapters normalize their own errors
+        result = ProviderResult(accepted=False, category=TEMPORARY, error_message=sanitize_error(str(exc), provider.secret_values))
+    if result.accepted:
+        ProviderConfig.confirm_quota(provider.pk, tz_name)
+        delivery.status = EmailDelivery.ACCEPTED
+        delivery.provider_message_id = result.provider_message_id or ""
+        delivery.accepted_at = timezone.now()
+    else:
+        ProviderConfig.release_quota(provider.pk, tz_name)
+        delivery.status = EmailDelivery.FAILED
+        delivery.error_category = result.category or ""
+        delivery.last_error = sanitize_error(result.error_message or "", provider.secret_values)
+        delivery.failed_at = timezone.now()
+    delivery.provider = provider
+    delivery.integration_type = provider.integration_type
+    delivery.save(update_fields=[
+        "status", "provider", "integration_type", "provider_message_id", "accepted_at",
+        "error_category", "last_error", "failed_at", "updated_at",
+    ])
+    EmailDeliveryAttempt.objects.create(
+        delivery=delivery, provider=provider, provider_kind=provider.kind, attempt_number=1,
+        started_at=started, finished_at=timezone.now(), http_status=result.http_status,
+        provider_message_id=result.provider_message_id or "",
+        result=EmailDeliveryAttempt.ACCEPTED if result.accepted else EmailDeliveryAttempt.TEMPORARY,
+        error_category=result.category or "", error_detail=sanitize_error(result.error_message or "", provider.secret_values),
+    )
+    record_log(
+        "Admin test email", "notifications.admin.send_test_via_provider",
+        status=EmailTaskLog.SUCCESS if result.accepted else EmailTaskLog.FAILED,
+        due=1, accepted=1 if result.accepted else 0, failed=0 if result.accepted else 1,
+        details=[{
+            "delivery_uuid": str(delivery.delivery_uuid), "provider": provider.kind,
+            "recipient": delivery.recipient, "result": delivery.status,
+            "provider_message_id": result.provider_message_id or "",
+            "error": sanitize_error(result.error_message or ""),
+        }],
+        error=result.error_message or "",
+    )
+    return delivery
 
 
 @admin.register(EmailSetting)
@@ -56,16 +140,27 @@ class EmailSettingAdmin(SingletonModelAdmin):
                     "round_robin_counter",
                 ),
                 "description": (
-                    "REST API providers (Mailjet/Mailtrap/Brevo) are the default path on Render Free, "
+                    "REST API providers (Mailjet/Mailtrap/Brevo/Gmail) are the default path on Render Free, "
                     "where outbound SMTP ports 25/465/587 are blocked. Configure providers under "
                     "Email providers; this row only decides how they are chosen."
                 ),
             },
         ),
-        ("Delivery", {"fields": ("mode",), "description": "Legacy fallback used only when no provider rows exist."}),
+        (
+            "Delivery",
+            {
+                "fields": ("mode",),
+                "description": (
+                    "Separate SMTP setting: 'Actual' with the complete server fields below is a "
+                    "first-class transport used alongside API providers (and replaces the SMTP "
+                    "provider row). Note Render Free blocks SMTP ports 25/465/587 — prefer an "
+                    "HTTPS API provider there."
+                ),
+            },
+        ),
         ("Sender", {"fields": ("from_address",)}),
         (
-            "SMTP server (legacy fallback)",
+            "SMTP server (separate setting)",
             {
                 "fields": (
                     "host",
@@ -222,74 +317,12 @@ class ProviderConfigAdmin(admin.ModelAdmin):
         return custom + urls
 
     def test_email_view(self, request, provider_id):
+        """Per-provider test shortcut → the unified compose-and-test sender."""
         provider = get_object_or_404(ProviderConfig, pk=provider_id)
-        if request.method == "POST":
-            form = TestEmailForm(request.POST)
-            if form.is_valid():
-                recipient = form.cleaned_data["recipient"]
-                delivery = EmailDelivery.objects.create(
-                    category=EmailDelivery.TEST,
-                    recipient=recipient,
-                    recipients=[recipient],
-                    from_email=provider.sender_email or "",
-                    subject=f"Flame & Grill test email via {provider.get_kind_display()}",
-                    text_body="This is a test email from the Flame & Grill admin provider test.\n",
-                    provider=provider,
-                    integration_type=provider.integration_type,
-                    max_attempts=1,
-                )
-                self._send_test(provider, delivery)
-                delivery.refresh_from_db()
-                self.message_user(
-                    request,
-                    f"Test email to {recipient}: {delivery.get_status_display()} ({delivery.error_category or 'ok'}).",
-                )
-                return redirect(f"/admin/notifications/providerconfig/{provider.pk}/change/")
-        else:
-            form = TestEmailForm(initial={"recipient": request.user.email})
-        return render(request, "admin/notifications/test_email.html", {"form": form, "provider": provider, **self.admin_site.each_context(request)})
+        return redirect(f"/admin/notifications/emaildelivery/test-sender/?provider={provider.pk}")
 
     def _send_test(self, provider, delivery):
-        tz_name = EmailSetting.get_solo().quota_timezone or "Asia/Dhaka"
-        if not ProviderConfig.reserve_quota(provider.pk, tz_name):
-            delivery.status = EmailDelivery.DEFERRED
-            delivery.error_category = "quota"
-            delivery.last_error = "Provider quota exhausted."
-            delivery.save(update_fields=["status", "error_category", "last_error", "updated_at"])
-            EmailDeliveryAttempt.objects.create(
-                delivery=delivery, provider=provider, provider_kind=provider.kind, attempt_number=1,
-                finished_at=timezone.now(), result=EmailDeliveryAttempt.QUOTA, error_category="quota",
-                error_detail="Quota exhausted before test send.",
-            )
-            return
-        started = timezone.now()
-        try:
-            result = get_provider(provider).send(normalized_message(delivery))
-        except Exception as exc:  # pragma: no cover - adapters normalize their own errors
-            from .email_providers import ProviderResult
-            from .email_providers import TEMPORARY as TEMP
-
-            result = ProviderResult(accepted=False, category=TEMP, error_message=sanitize_error(str(exc), provider.secret_values))
-        if result.accepted:
-            ProviderConfig.confirm_quota(provider.pk, tz_name)
-            delivery.status = EmailDelivery.ACCEPTED
-            delivery.provider_message_id = result.provider_message_id or ""
-            delivery.accepted_at = timezone.now()
-        else:
-            ProviderConfig.release_quota(provider.pk, tz_name)
-            delivery.status = EmailDelivery.FAILED
-            delivery.error_category = result.category or ""
-            delivery.last_error = sanitize_error(result.error_message or "", provider.secret_values)
-            delivery.failed_at = timezone.now()
-        delivery.save(update_fields=["status", "provider_message_id", "accepted_at", "error_category", "last_error", "failed_at", "updated_at"])
-        EmailDeliveryAttempt.objects.create(
-            delivery=delivery, provider=provider, provider_kind=provider.kind, attempt_number=1,
-            started_at=started, finished_at=timezone.now(), http_status=result.http_status,
-            provider_message_id=result.provider_message_id or "",
-            result=EmailDeliveryAttempt.ACCEPTED if result.accepted else EmailDeliveryAttempt.TEMPORARY,
-            error_category=result.category or "", error_detail=sanitize_error(result.error_message or "", provider.secret_values),
-        )
-
+        return send_test_via_provider(provider, delivery)
 
 class EmailDeliveryAttemptInline(admin.TabularInline):
     model = EmailDeliveryAttempt
@@ -334,9 +367,91 @@ class EmailDeliveryAdmin(admin.ModelAdmin):
     def get_urls(self):
         urls = super().get_urls()
         custom = [
-            path("dashboard/", self.admin_site.admin_view(self.dashboard_view), name="notifications_emaildelivery_dashboard")
+            path("dashboard/", self.admin_site.admin_view(self.dashboard_view), name="notifications_emaildelivery_dashboard"),
+            path("test-sender/", self.admin_site.admin_view(self.test_sender_view), name="notifications_emaildelivery_test_sender"),
         ]
         return custom + urls
+
+    def test_sender_view(self, request):
+        """Compose-and-test sender: pick any provider, write plain/HTML mail, send it now."""
+        result_delivery = None
+        sent_id = request.GET.get("sent")
+        if sent_id:
+            result_delivery = EmailDelivery.objects.filter(pk=sent_id).select_related("provider").first()
+        if request.method == "POST":
+            form = EmailTestForm(request.POST)
+            if form.is_valid():
+                provider = form.cleaned_data["provider"]
+                recipient = form.cleaned_data["recipient"]
+                text_body = (form.cleaned_data.get("text_body") or "").strip()
+                html_body = (form.cleaned_data.get("html_body") or "").strip()
+                preset = form.cleaned_data.get("preset") or "none"
+                if preset == "plain" and not text_body:
+                    text_body = DEFAULT_TEST_TEXT
+                if preset == "html":
+                    if not html_body:
+                        html_body = DEFAULT_TEST_HTML
+                    if not text_body:
+                        text_body = DEFAULT_TEST_TEXT
+                subject = form.cleaned_data["subject"] or "Test email from Flame & Grill admin"
+                delivery = EmailDelivery.objects.create(
+                    category=EmailDelivery.TEST,
+                    recipient=recipient,
+                    recipients=[recipient],
+                    cc_recipients=form.cleaned_data.get("cc") or [],
+                    bcc_recipients=form.cleaned_data.get("bcc") or [],
+                    from_email=provider.sender_email or "",
+                    subject=subject,
+                    text_body=text_body,
+                    html_body=html_body,
+                    provider=provider,
+                    integration_type=provider.integration_type,
+                    max_attempts=1,
+                )
+                send_test_via_provider(provider, delivery)
+                delivery.refresh_from_db()
+                test_note = ""
+                if not provider.enabled:
+                    test_note = " (provider is disabled — sent directly for this test only)"
+                self.message_user(
+                    request,
+                    f"Test email via {provider.get_kind_display()} to {recipient}: "
+                    f"{delivery.get_status_display()}{test_note}.",
+                    level="success" if delivery.status == EmailDelivery.ACCEPTED else "error",
+                )
+                return redirect(f"/admin/notifications/emaildelivery/test-sender/?sent={delivery.pk}&provider={provider.pk}")
+        else:
+            initial = {
+                "recipient": request.user.email,
+                "subject": "Test email from Flame & Grill admin",
+                "text_body": DEFAULT_TEST_TEXT,
+                "html_body": "",
+                "preset": "plain",
+            }
+            provider_id = request.GET.get("provider")
+            if provider_id:
+                initial["provider"] = provider_id
+            else:
+                first_enabled = (
+                    ProviderConfig.objects.filter(enabled=True).order_by("priority", "kind").first()
+                    or ProviderConfig.objects.order_by("priority", "kind").first()
+                )
+                if first_enabled:
+                    initial["provider"] = first_enabled.pk
+            form = EmailTestForm(initial=initial)
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Test email sender",
+            "form": form,
+            "result_delivery": result_delivery,
+            "recent_tests": list(
+                EmailDelivery.objects.filter(category=EmailDelivery.TEST).select_related("provider").order_by("-created_at")[:10]
+            ),
+            "providers": list(ProviderConfig.objects.order_by("priority", "kind")),
+            "default_test_text": DEFAULT_TEST_TEXT,
+            "default_test_html": DEFAULT_TEST_HTML,
+        }
+        return TemplateResponse(request, "admin/notifications/test_sender.html", context)
 
     def get_search_results(self, request, queryset, search_term):
         # A non-UUID search term against delivery_uuid would 500; only add
@@ -437,6 +552,7 @@ class EmailDeliveryAdmin(admin.ModelAdmin):
             ),
             "webhook_events_24h": ProviderWebhookEvent.objects.filter(received_at__gte=now - timedelta(hours=24)).count(),
             "setting": EmailSetting.get_solo(),
+            "task_logs": list(EmailTaskLog.objects.all()[:15]),
         }
         return TemplateResponse(request, "admin/notifications/email_dashboard.html", context)
 
@@ -495,3 +611,39 @@ class NotificationAdmin(admin.ModelAdmin):
                     status=EmailDelivery.PENDING, attempts=0, last_error="", next_attempt_at=timezone.now(), updated_at=timezone.now()
                 )
         self.message_user(request, f"{queued} message(s) queued for the next sweep.")
+
+
+@admin.register(EmailTaskLog)
+class EmailTaskLogAdmin(admin.ModelAdmin):
+    """What each sweep/task run actually did — counts plus per-item outcomes."""
+
+    list_display = (
+        "started_at",
+        "task_label",
+        "status",
+        "counts_display",
+        "duration_ms",
+        "finished_at",
+    )
+    list_filter = ("task_label", "status", "started_at")
+    search_fields = ("task_label", "func", "error")
+    date_hierarchy = "started_at"
+    readonly_fields = (
+        "task_label", "func", "status", "started_at", "finished_at", "duration_ms",
+        "due_count", "enqueued_count", "accepted_count", "failed_count",
+        "deferred_count", "unknown_count", "skipped_count", "details", "error", "created_at",
+    )
+    actions = None
+
+    @admin.display(description="Due / enqueued / accepted / failed")
+    def counts_display(self, obj):
+        return f"{obj.due_count} / {obj.enqueued_count} / {obj.accepted_count} / {obj.failed_count}"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser

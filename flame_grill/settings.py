@@ -231,6 +231,11 @@ MAILJET_API_KEY = env("MAILJET_API_KEY", default="")
 MAILJET_API_SECRET = env("MAILJET_API_SECRET", default="")
 MAILTRAP_API_TOKEN = env("MAILTRAP_API_TOKEN", default="")
 BREVO_API_KEY = env("BREVO_API_KEY", default="")
+# Google Gmail API (OAuth2 refresh-token flow; see EMAIL_SYSTEM.md). The Gmail
+# provider row reuses api_key/api_secret/api_token for client ID/secret/refresh token.
+GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", default="")
+GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", default="")
+GOOGLE_REFRESH_TOKEN = env("GOOGLE_REFRESH_TOKEN", default="")
 
 # --- Django-Q task queue ---------------------------------------------------------------
 # The ORM broker stores queued tasks in PostgreSQL, so no Redis/broker service is needed.

@@ -118,4 +118,25 @@ def purge_finished_tasks(success_hours=None, failure_hours=None, dry_run=False, 
     else:
         logger.debug("Django-Q task log is already inside its retention windows.")
 
+    # Record the run where a human can find it (Admin -> Email task logs),
+    # not only in the application log. Never let logging break the cleanup.
+    try:
+        from .task_logs import record_log
+
+        record_log(
+            "Django-Q task log cleanup",
+            "notifications.maintenance.purge_finished_tasks",
+            due=successes + failures,
+            failed=failures if not dry_run else 0,
+            details=[{
+                "result": "dry_run" if dry_run else "purged",
+                "success_deleted": successes,
+                "failure_deleted": failures,
+                "success_hours": success_hours,
+                "failure_hours": failure_hours,
+            }],
+        )
+    except Exception:
+        logger.warning("Could not write cleanup task log.", exc_info=True)
+
     return {"success": successes, "failure": failures, "dry_run": dry_run}

@@ -61,7 +61,11 @@ class EmailSetting(SingletonModel):
         max_length=10,
         choices=MODE_CHOICES,
         default=CONSOLE,
-        help_text="Legacy fallback used only when no provider configurations exist.",
+        help_text=(
+            "Separate SMTP setting: 'Actual' with complete fields below sends through that "
+            "SMTP server as a first-class transport. This does not disable API providers; "
+            "choose among them with the strategy above."
+        ),
     )
     from_address = models.EmailField(
         "from address",
@@ -166,12 +170,14 @@ class ProviderConfig(models.Model):
     MAILJET = "mailjet"
     MAILTRAP = "mailtrap"
     BREVO = "brevo"
+    GMAIL = "gmail"
     SMTP = "smtp"
     CONSOLE = "console"
     KIND_CHOICES = [
         (MAILJET, "Mailjet (REST API)"),
         (MAILTRAP, "Mailtrap (REST API)"),
         (BREVO, "Brevo (REST API)"),
+        (GMAIL, "Google Gmail (API, OAuth2)"),
         (SMTP, "SMTP"),
         (CONSOLE, "Console (log only, development)"),
     ]
@@ -272,7 +278,7 @@ class ProviderConfig(models.Model):
         return f"{self.get_kind_display()} ({'enabled' if self.enabled else 'disabled'})"
 
     def save(self, *args, **kwargs):
-        if self.kind in (self.MAILJET, self.MAILTRAP, self.BREVO):
+        if self.kind in (self.MAILJET, self.MAILTRAP, self.BREVO, self.GMAIL):
             self.integration_type = self.API
         elif self.kind == self.SMTP:
             self.integration_type = self.SMTP_TYPE
@@ -293,12 +299,18 @@ class ProviderConfig(models.Model):
             return _env_value("BREVO_API_KEY", "BREVO_API_KEY")
         if self.kind == self.MAILTRAP:
             return _env_value("MAILTRAP_API_TOKEN", "MAILTRAP_API_TOKEN")
+        if self.kind == self.GMAIL:
+            # Gmail reuses api_key as the OAuth2 client ID.
+            return _env_value("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID")
         return ""
 
     @property
     def effective_api_secret(self):
         if self.api_secret:
             return self.api_secret
+        if self.kind == self.GMAIL:
+            # Gmail reuses api_secret as the OAuth2 client secret.
+            return _env_value("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET")
         return _env_value("MAILJET_API_SECRET", "MAILJET_API_SECRET")
 
     @property
@@ -307,6 +319,9 @@ class ProviderConfig(models.Model):
             return self.api_token
         if self.kind == self.MAILTRAP:
             return _env_value("MAILTRAP_API_TOKEN", "MAILTRAP_API_TOKEN")
+        if self.kind == self.GMAIL:
+            # Gmail reuses api_token as the OAuth2 refresh token.
+            return _env_value("GOOGLE_REFRESH_TOKEN", "GOOGLE_REFRESH_TOKEN")
         return self.effective_api_key
 
     @property
@@ -355,6 +370,13 @@ class ProviderConfig(models.Model):
         elif self.kind == self.BREVO:
             if not self.effective_api_key:
                 errors.append("Brevo API key is missing")
+        elif self.kind == self.GMAIL:
+            if not self.effective_api_key:
+                errors.append("Google OAuth2 client ID is missing (api_key field or GOOGLE_CLIENT_ID)")
+            if not self.effective_api_secret:
+                errors.append("Google OAuth2 client secret is missing (api_secret field or GOOGLE_CLIENT_SECRET)")
+            if not self.effective_api_token:
+                errors.append("Google OAuth2 refresh token is missing (api_token field or GOOGLE_REFRESH_TOKEN)")
         elif self.kind == self.SMTP:
             if not self.smtp_host:
                 errors.append("SMTP host is missing")
@@ -867,3 +889,50 @@ class ProviderWebhookEvent(models.Model):
 
     def __str__(self):
         return f"{self.provider_kind} {self.event_type} {self.provider_message_id}"
+
+
+class EmailTaskLog(models.Model):
+    """One recorded run of a mail task/sweep: what it found and what it did.
+
+    Django-Q's own task rows only say "succeeded"; this row says how many
+    notifications/deliveries were due, enqueued, accepted, failed, deferred
+    or unknown, and carries one sanitized detail entry per item (ids,
+    provider, status, error category — never bodies, tokens or credentials),
+    so an admin can answer "what actually happened?" without reading logs.
+    """
+
+    SUCCESS = "success"
+    FAILED = "failed"
+    PARTIAL = "partial"
+    SKIPPED = "skipped"
+    STATUS_CHOICES = [
+        (SUCCESS, "Success"),
+        (FAILED, "Failed"),
+        (PARTIAL, "Partial"),
+        (SKIPPED, "Skipped (nothing due)"),
+    ]
+
+    task_label = models.CharField(max_length=80, db_index=True)
+    func = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=SUCCESS, db_index=True)
+    started_at = models.DateTimeField(default=timezone.now, db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    due_count = models.PositiveIntegerField(default=0)
+    enqueued_count = models.PositiveIntegerField(default=0)
+    accepted_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    deferred_count = models.PositiveIntegerField(default=0)
+    unknown_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    details = models.JSONField(default=list, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-started_at",)
+        verbose_name = "email task log"
+        verbose_name_plural = "email task logs"
+
+    def __str__(self):
+        return f"{self.task_label} ({self.get_status_display()}) at {self.started_at:%Y-%m-%d %H:%M}"

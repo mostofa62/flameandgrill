@@ -150,25 +150,37 @@ def ensure_delivery_for_notification(notification):
     )
 
 
+def _separate_smtp_provider(setting):
+    """The separate SMTP setting (Email Settings → SMTP server) as a provider.
+
+    This is a first-class transport, not a fallback: when the separate
+    setting is 'Actual' and complete it joins selection at priority 50 and
+    takes precedence over the SMTP provider *row* (which remains available
+    for quota/strategy-based SMTP when the separate setting is off). It has
+    no internal quota counters — to quota-limit SMTP, use the row instead.
+    """
+    name, email = parseaddr(setting.from_address or "")
+    return ProviderConfig(
+        kind=ProviderConfig.SMTP,
+        enabled=True,
+        priority=50,
+        sender_email=email or setting.from_address,
+        sender_name=name,
+        smtp_host=setting.host,
+        smtp_port=setting.port or 587,
+        smtp_username=setting.username,
+        smtp_password=setting.password,
+        smtp_use_tls=setting.use_tls,
+        smtp_use_ssl=setting.use_ssl,
+        smtp_timeout=getattr(settings, "EMAIL_TIMEOUT", 15),
+    )
+
+
 def _legacy_providers(setting):
-    """Transient providers from the pre-multi-provider EmailSetting row."""
+    """Transient providers when no ProviderConfig rows exist at all."""
     name, email = parseaddr(setting.from_address or "")
     if setting.is_smtp_ready:
-        return [
-            ProviderConfig(
-                kind=ProviderConfig.SMTP,
-                enabled=True,
-                sender_email=email or setting.from_address,
-                sender_name=name,
-                smtp_host=setting.host,
-                smtp_port=setting.port or 587,
-                smtp_username=setting.username,
-                smtp_password=setting.password,
-                smtp_use_tls=setting.use_tls,
-                smtp_use_ssl=setting.use_ssl,
-                smtp_timeout=getattr(settings, "EMAIL_TIMEOUT", 15),
-            )
-        ]
+        return [_separate_smtp_provider(setting)]
     if setting.uses_smtp:
         logger.warning(
             "Email Settings are set to smtp but host, from address or password is missing; "
@@ -178,6 +190,7 @@ def _legacy_providers(setting):
         ProviderConfig(
             kind=ProviderConfig.CONSOLE,
             enabled=True,
+            priority=90,
             sender_email=email,
             sender_name=name,
         )
@@ -185,8 +198,14 @@ def _legacy_providers(setting):
 
 
 def _all_providers(setting):
-    if ProviderConfig.objects.exists():
-        return list(ProviderConfig.objects.all())
+    rows = list(ProviderConfig.objects.all())
+    if setting.is_smtp_ready:
+        # Separate SMTP setting is configured: it participates directly and
+        # replaces the SMTP provider row (avoid sending via two SMTP configs
+        # that could drift apart). Other provider rows are unaffected.
+        return [p for p in rows if p.kind != ProviderConfig.SMTP] + [_separate_smtp_provider(setting)]
+    if rows:
+        return rows
     return _legacy_providers(setting)
 
 
@@ -203,8 +222,14 @@ def ordered_candidates(setting, tz_name=None):
     if strategy == EmailSetting.SINGLE:
         if setting.single_provider_id:
             chosen = [p for p in eligible if p.pk == setting.single_provider_id]
+            if not chosen and setting.single_provider_id:
+                # The separate SMTP setting replaces the SMTP row (pk=None);
+                # match it by kind so "single: SMTP" still selects it.
+                single_kind = getattr(setting.single_provider, "kind", "")
+                chosen = [p for p in eligible if p.kind == single_kind][:1] if single_kind else []
             if chosen:
-                return chosen + by_priority if setting.fallback_enabled else chosen
+                rest = [p for p in by_priority if p not in chosen]
+                return chosen + rest if setting.fallback_enabled else chosen
             return by_priority if setting.fallback_enabled else []
         return by_priority[:1] if not setting.fallback_enabled else by_priority
 

@@ -21,11 +21,12 @@ paid/non-Render hosting (465 implicit TLS or 587 STARTTLS; never 25 on Render).
 | Piece | File |
 | --- | --- |
 | Provider/delivery models, quota windows | `notifications/models.py` |
-| Provider adapters (Mailjet, Mailtrap, Brevo, SMTP, console) | `notifications/email_providers/` |
+| Provider adapters (Mailjet, Mailtrap, Brevo, Gmail, SMTP, console) | `notifications/email_providers/` |
 | Selection strategies, quota reservation, fallback rules | `notifications/dispatcher.py` |
 | Django mail backend (`send_mail` etc.) | `notifications/backends.py` |
 | Queued-workflow recording (orders, reset, OTP, welcome) | `notifications/outbox.py` |
 | Worker tasks + retry sweeps | `notifications/tasks.py` |
+| Scheduler/task run logs (admin-readable outcomes) | `notifications/task_logs.py`, `EmailTaskLog` model/admin |
 | Webhook endpoints | `notifications/webhooks.py`, `notifications/urls.py` |
 | Queue/provider health | `notifications/health.py` |
 | Admin (providers, settings, deliveries, dashboard) | `notifications/admin.py` |
@@ -46,17 +47,48 @@ Run **Test provider connection**, then the row's **Send test email** page.
 | Mailjet | `POST https://api.mailjet.com/v3.1/send` | Basic: API key + secret key | Sender must be validated/active in Mailjet | HTTP 429 when rate-limited (honours `Retry-After`); figures unpublished — set your internal quota from your account |
 | Mailtrap | `POST https://send.api.mailtrap.io/api/send` (transactional stream) | `Authorization: Bearer <token>` (also sent as `Api-Token`) | Verified sending domain; `from` must be on it | Use the transactional tier's limits from your Mailtrap dashboard; no account-ping endpoint exists, so verify with the test-email action |
 | Brevo | `POST https://api.brevo.com/v3/smtp/email` | `api-key` header | Registered/verified sender (or authenticated domain) | Daily credits/quotas come from your Brevo plan; the dispatcher never assumes a number |
+| Google Gmail | `POST https://gmail.googleapis.com/gmail/v1/users/{sender}/messages/send` | OAuth2 refresh-token flow (`auth/gmail.send` scope) | `sender_email` must be the Google account that authorized the refresh token (or an alias it may send as) | Gmail API quotas/units apply; set the internal quota from your Google Cloud project limits |
 
 Environment fallback: if a DB credential field is blank, these Render env
 vars are used instead — `MAILJET_API_KEY`, `MAILJET_API_SECRET`,
-`MAILTRAP_API_TOKEN`, `BREVO_API_KEY`. Prefer the admin fields; env vars are
+`MAILTRAP_API_TOKEN`, `BREVO_API_KEY`, `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Prefer the admin fields; env vars are
 for provisioning without opening the admin.
 
-> After deploying migration `0005`: providers start **disabled**, except that
-> a previously complete SMTP setup in Email Settings carries over enabled,
-> otherwise the console provider is enabled (dev behaviour, now visible in
-> attempt history as `console`). Enable an API provider and disable console
-> in production before relying on mail.
+### Google Gmail setup (OAuth2)
+
+Gmail has no API-key sending mode; it uses OAuth2. One-time setup:
+
+1. In Google Cloud Console: create/select a project, **enable the Gmail API**,
+   configure the OAuth consent screen, and create an **OAuth client** (Desktop
+   app type is easiest for a refresh token).
+2. As the sending Google account, authorize scope
+   `https://www.googleapis.com/auth/gmail.send` once (e.g. via Google's OAuth2
+   playground or a small local script) and keep the resulting **refresh token**
+   secret — it lives in the Gmail provider row's `API token` field (or
+   `GOOGLE_REFRESH_TOKEN`).
+3. In the Gmail provider row: **API key** = OAuth client ID, **API secret** =
+   OAuth client secret, **API token** = refresh token, **Sender email** = the
+   authorized account. Enable, set your internal daily quota, then use the
+   test sender below. Note Gmail API sending quotas (per-minute/per-day units)
+   are enforced by Google — keep the internal quota at or below them. Gmail
+   provides no delivery webhooks, so Gmail deliveries stay `accepted`.
+
+> After deploying migrations `0005`–`0006`: providers start **disabled**
+> (Gmail included), otherwise the console provider is enabled (dev behaviour,
+> now visible in attempt history as `console`). Enable an API provider and
+> disable console in production before relying on mail.
+
+### Separate SMTP setting (first-class, not a fallback)
+
+**Admin → Email settings → SMTP server** stays a separate, primary SMTP
+configuration: when its mode is *Actual* and host/from/password are complete,
+that server joins provider selection directly at priority 50 (alongside API
+providers and the chosen strategy) and replaces the SMTP provider *row*, so
+the two SMTP configs can never drift. Turn the separate setting to Console
+to use the SMTP provider row instead (e.g. to quota-limit SMTP). On Render
+Free this path still cannot connect (ports 25/465/587 blocked) — use an API
+provider there; on paid/other hosting it is a normal transport.
 
 ## Delivery strategies (Admin → Email settings)
 
@@ -162,20 +194,51 @@ deliveries and failed tasks (24h). A recently finished task means a worker
 ran recently — it is **not** a live heartbeat, and goes stale while the free
 service sleeps.
 
+### Reading what the scheduler actually did
+
+Django-Q's own *Successful/Failed tasks* pages only say whether the Python
+call threw. For "what actually happened", use **Admin → Email task logs**
+(one row per sweep run and per delivery task): started/finished, duration,
+status, and **due / enqueued / accepted / failed / deferred / unknown**
+counts, with a per-item detail list (notification/delivery ids, recipient,
+provider, resulting status, error category — never bodies or secrets).
+The last 15 runs are also summarized on the email dashboard. The same
+events are written to the application log (server logs on Render), e.g.
+`Notification sweep (log 12): 3 due, 3 enqueued, 0 enqueue failure(s)`,
+`Notification 8 sent to … via mailjet (delivery …)`, or
+`Notification 8 … failed on attempt 2 of 5 [temporary] …`. A sweep with
+nothing due logs a `skipped` run every minute — open any row to see its
+detail list.
+
+## Test email sender
+
+**Admin → Email deliveries → *Compose & send a test email*** (also linked
+from the dashboard and each provider row): pick **any** provider from the
+dropdown (status shown: enabled/disabled, health, config validity —
+disabled providers can be test-sent directly, bypassing strategy, which is
+the pre-flight check before enabling one), enter recipient (plus optional
+CC/BCC), subject, plain-text body and optional HTML body, or pick the
+plain/HTML preset samples. Sending records a normal `test` delivery with
+attempt history (counts against that provider's internal quota), writes an
+*Admin test email* task-log row, and shows the result (accepted + provider
+message ID, or the sanitized error) with a link to the delivery record.
+Recent test emails are listed on the same page.
+
 ## Admin operations
 
 - **Email providers** — enable/disable, priority, sender, quotas, health;
   actions: *Validate configuration*, *Test provider connection* (live ping
-  where the provider offers one), per-row **Send test email**.
+  where the provider offers one), per-row shortcut into the test sender.
 - **Email settings** — strategy, single provider, fallback switches, quota
-  timezone; the old console/SMTP switch remains only as the fallback used
-  when no provider rows exist.
+  timezone, and the separate SMTP server setting (see its dedicated
+  section above; with no provider rows at all it is the only transport).
 - **Email deliveries** — filter/search by status, category, provider,
   recipient, subject, provider message ID, delivery UUID; open a row for
   attempt/fallback history and errors. Actions: *Retry selected eligible
   deliveries* (accepted/delivered/bounced/rejected/unknown are skipped),
   *Retry UNKNOWN deliveries* (explicit, may duplicate — inspect the attempt
-  first). The dashboard link sits on this list.
+  first). The dashboard and test-sender links sit on this list.
+- **Email task logs** — what each sweep/task run did (see above).
 - **Notifications** — the original queue ledger; *resend* also re-queues the
   linked delivery unless it was already accepted/delivered.
 
@@ -186,6 +249,7 @@ service sleeps.
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Mailjet fallback credentials |
 | `MAILTRAP_API_TOKEN` | Mailtrap fallback token |
 | `BREVO_API_KEY` | Brevo fallback key |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | Gmail OAuth2 fallback credentials |
 | `EMAIL_PROVIDER_TIMEOUT` | Per-request timeout for provider HTTPS calls (default: `EMAIL_TIMEOUT`, 15) |
 | `EMAIL_QUOTA_TIMEZONE` | Initial quota timezone (default `Asia/Dhaka`; the admin row wins afterwards) |
 | `DEFAULT_FROM_EMAIL`, `EMAIL_TIMEOUT`, `NOTIFICATION_*` | Pre-existing mail settings, unchanged |
@@ -199,12 +263,14 @@ DATABASE_URL=sqlite:///db.sqlite3 python manage.py test notifications
 ```
 
 (On Windows PowerShell: `$env:DATABASE_URL="sqlite:///db.sqlite3"` first.)
-54 tests cover provider payloads/auth/responses (Mailjet/Mailtrap/Brevo/SMTP/
-console), dispatcher strategies, quota reservation incl. a threaded
-concurrency check, uncertain/permanent handling, the Django mail backend
-(`send_mail`, `send_mass_mail`, HTML/attachments/CC/BCC/Reply-To),
-registration/OTP/password-reset/order workflows, webhooks (signatures,
-idempotency, message-id matching) and queue health reporting.
+The full project suite (88 tests) covers provider payloads/auth/responses
+(Mailjet/Mailtrap/Brevo/Gmail/SMTP/console), dispatcher strategies incl. the
+separate SMTP setting, quota reservation incl. a threaded concurrency check,
+uncertain/permanent handling, the Django mail backend (`send_mail`,
+`send_mass_mail`, HTML/attachments/CC/BCC/Reply-To),
+registration/OTP/password-reset/order workflows, the admin test sender,
+webhooks (signatures, idempotency, message-id matching), scheduler task
+logs and queue health reporting.
 
 ## Troubleshooting
 

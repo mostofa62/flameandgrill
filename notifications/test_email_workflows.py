@@ -18,9 +18,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from foods.models import Category, Food, Order, SiteSetting
-from notifications.models import EmailDelivery, EmailSetting, Notification, ProviderConfig, ProviderWebhookEvent
-from notifications.outbox import queue_order_confirmation, record_order_confirmation
-from notifications.tasks import deliver_notification
+from notifications.models import (
+    EmailDelivery,
+    EmailSetting,
+    EmailTaskLog,
+    Notification,
+    ProviderConfig,
+    ProviderWebhookEvent,
+)
+from notifications.outbox import queue_order_confirmation, record_message, record_order_confirmation
+from notifications.tasks import deliver_notification, dispatch_due_notifications
 from notifications.test_email_dispatcher import StubProvider, accepted, configure_provider
 
 User = get_user_model()
@@ -339,8 +346,135 @@ class AdminSmokeTests(TestCase):
             _store_template_without_context_copy,
         ):
             response = self.client.get(reverse("admin:notifications_providerconfig_test_email", args=[provider.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f"provider={provider.pk}", response.url)
+        with patch(
+            "django.test.client.store_rendered_templates",
+            _store_template_without_context_copy,
+        ):
+            response = self.client.get(
+                reverse("admin:notifications_emaildelivery_test_sender") + f"?provider={provider.pk}"
+            )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Send test email via Brevo")
+        self.assertContains(response, "Test email sender")
+        self.assertContains(response, "Send test email now")
+
+    def test_test_sender_sends_plain_email_through_console(self):
+        console = configure_provider("console", enabled=True)
+        with patch(
+            "django.test.client.store_rendered_templates",
+            _store_template_without_context_copy,
+        ):
+            response = self.client.post(
+                reverse("admin:notifications_emaildelivery_test_sender"),
+                {
+                    "provider": console.pk,
+                    "recipient": "tester@example.com",
+                    "cc": "",
+                    "bcc": "",
+                    "subject": "Hello from test sender",
+                    "preset": "none",
+                    "text_body": "Plain test body",
+                    "html_body": "",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        delivery = EmailDelivery.objects.get(category=EmailDelivery.TEST, recipient="tester@example.com")
+        self.assertEqual(delivery.status, EmailDelivery.ACCEPTED)
+        self.assertEqual(delivery.provider.kind, "console")
+        self.assertEqual(delivery.text_body, "Plain test body")
+        self.assertEqual(delivery.html_body, "")
+
+    def test_test_sender_can_test_a_disabled_provider_with_html(self):
+        brevo = configure_provider("brevo", enabled=False, daily_quota=100)
+        calls = []
+
+        class CapturingProvider:
+            kind = "brevo"
+
+            def send(self, message):
+                calls.append(message)
+                return accepted("brevo-test-1")
+
+        def fake_get_provider(config, timeout=15):
+            return CapturingProvider()
+
+        with patch("notifications.admin.get_provider", side_effect=fake_get_provider):
+            with patch(
+                "django.test.client.store_rendered_templates",
+                _store_template_without_context_copy,
+            ):
+                response = self.client.post(
+                    reverse("admin:notifications_emaildelivery_test_sender"),
+                    {
+                        "provider": brevo.pk,
+                        "recipient": "tester@example.com",
+                        "cc": "cc@example.com",
+                        "bcc": "",
+                        "subject": "HTML test",
+                        "preset": "none",
+                        "text_body": "Text part",
+                        "html_body": "<p>HTML part</p>",
+                    },
+                )
+        self.assertEqual(response.status_code, 302)
+        delivery = EmailDelivery.objects.get(category=EmailDelivery.TEST, recipient="tester@example.com")
+        self.assertEqual(delivery.status, EmailDelivery.ACCEPTED)
+        self.assertEqual(delivery.provider_message_id, "brevo-test-1")
+        self.assertEqual(delivery.cc_recipients, ["cc@example.com"])
+        self.assertEqual(calls[0].html, "<p>HTML part</p>")
+        log = EmailTaskLog.objects.filter(task_label="Admin test email").latest("started_at")
+        self.assertEqual(log.accepted_count, 1)
+        self.assertEqual(log.details[0]["provider"], "brevo")
+
+
+class TaskLogTests(TestCase):
+    def setUp(self):
+        ProviderConfig.objects.all().update(enabled=False)
+        configure_provider("console", enabled=True)
+
+    def test_sweep_run_is_logged_with_due_and_enqueued(self):
+        notification = record_message("sweep@example.com", "Subject", "Body")
+        count = dispatch_due_notifications()
+        self.assertEqual(count, 1)
+        log = EmailTaskLog.objects.get(task_label="Notification retry sweep")
+        self.assertEqual(log.due_count, 1)
+        self.assertEqual(log.enqueued_count, 1)
+        self.assertIn(notification.pk, [d.get("notification_id") for d in log.details])
+        self.assertIsNotNone(log.finished_at)
+
+    def test_successful_delivery_run_is_logged_with_outcome(self):
+        notification = record_message("ok@example.com", "Subject", "Body")
+        self.assertTrue(deliver_notification(notification.pk))
+        log = EmailTaskLog.objects.filter(task_label="Deliver notification").latest("started_at")
+        self.assertEqual(log.status, EmailTaskLog.SUCCESS)
+        self.assertEqual(log.accepted_count, 1)
+        detail = log.details[0]
+        self.assertEqual(detail["result"], "accepted")
+        self.assertEqual(detail["provider"], "console")
+        self.assertEqual(detail["recipient"], "ok@example.com")
+
+    def test_failed_delivery_run_is_logged_with_category(self):
+        configure_provider("console", enabled=False)
+        configure_provider("mailjet", enabled=True, daily_quota=100)
+        from notifications.email_providers import ProviderResult, TEMPORARY
+        from notifications.test_email_dispatcher import StubProvider
+
+        results = {"mailjet": ProviderResult(accepted=False, category=TEMPORARY, error_message="upstream down")}
+        calls = []
+
+        def fake_get_provider(config, timeout=15):
+            return StubProvider(config, results, calls)
+
+        notification = record_message("fail@example.com", "Subject", "Body")
+        with patch("notifications.dispatcher.get_provider", side_effect=fake_get_provider):
+            self.assertFalse(deliver_notification(notification.pk))
+        log = EmailTaskLog.objects.filter(task_label="Deliver notification").latest("started_at")
+        self.assertEqual(log.status, EmailTaskLog.FAILED)
+        self.assertEqual(log.failed_count, 1)
+        self.assertIn("temporary", log.details[0]["error"])
+        notification.refresh_from_db()
+        self.assertEqual(notification.status, Notification.PENDING)  # sweep will retry it
 
 
 class HealthTests(TestCase):

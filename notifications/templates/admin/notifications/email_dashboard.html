@@ -4,6 +4,7 @@
 {% block content %}
 <div id="content-main">
   <h2>Email dashboard</h2>
+  <p><a href="{% url 'admin:notifications_emaildelivery_test_sender' %}" class="button">Compose &amp; send a test email</a></p>
   <p>
     Strategy: <strong>{{ setting.get_strategy_display }}</strong>
     (fallback {% if setting.fallback_enabled %}on{% else %}off{% endif %},
@@ -70,6 +71,28 @@
     A recently finished task means a worker ran recently; it is not a live heartbeat.
     On Render Free the service sleeps when idle and queued mail resumes on the next request.
   </p>
+
+  <h3>Recent scheduler / task runs</h3>
+  <table>
+    <thead>
+      <tr><th>Started</th><th>Task</th><th>Status</th><th>Due / enqueued / accepted / failed</th><th>Duration</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for log in task_logs %}
+      <tr>
+        <td>{{ log.started_at }}</td>
+        <td>{{ log.task_label }}</td>
+        <td>{{ log.get_status_display }}</td>
+        <td>{{ log.due_count }} / {{ log.enqueued_count }} / {{ log.accepted_count }} / {{ log.failed_count }}{% if log.deferred_count %} ({{ log.deferred_count }} deferred){% endif %}{% if log.unknown_count %} ({{ log.unknown_count }} unknown){% endif %}</td>
+        <td>{% if log.duration_ms %}{{ log.duration_ms }}ms{% else %}—{% endif %}</td>
+        <td><a href="{% url 'admin:notifications_emailtasklog_change' log.pk %}">details</a></td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="6">No task runs recorded yet — the next sweep or delivery will appear here.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p>Full per-item outcomes: <a href="{% url 'admin:notifications_emailtasklog_changelist' %}">Email task logs</a>.</p>
 
   <h3>Recent errors</h3>
   <ul>

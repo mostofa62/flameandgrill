@@ -12,4 +12,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         count = dispatch_due_notifications()
-        self.stdout.write(self.style.SUCCESS(f"Handled {count} due notification(s)."))
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Handled {count} due notification(s). See Admin -> Email task logs for the run detail."
+            )
+        )
