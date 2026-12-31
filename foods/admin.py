@@ -42,9 +42,9 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Food)
 class FoodAdmin(admin.ModelAdmin):
-    list_display = ("thumb", "name", "category", "price", "is_available", "is_popular")
+    list_display = ("thumb", "name", "category", "price", "serving_note", "is_available", "is_popular")
     list_filter = ("is_available", "is_popular", "category")
-    search_fields = ("name", "description")
+    search_fields = ("name", "description", "serving_note")
     list_display_links = ("name",)
     prepopulated_fields = {"slug": ("name",)}
 

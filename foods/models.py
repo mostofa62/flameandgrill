@@ -134,6 +134,11 @@ class Food(models.Model):
     name = models.CharField(max_length=150)
     slug = models.SlugField(max_length=170, unique=True, blank=True)
     description = models.TextField(blank=True)
+    serving_note = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Short note shown with the dish, e.g. 'Naan, Salad & Sauce Included'.",
+    )
     price = models.DecimalField(max_digits=8, decimal_places=2)
     image = models.ImageField(upload_to="foods/", blank=True, null=True)
     prep_time_minutes = models.PositiveIntegerField(default=20)

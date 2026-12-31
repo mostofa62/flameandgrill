@@ -19,6 +19,7 @@
     <p class="price price-large">{{ currency }}{{ food.price|floatformat:2 }}</p>
     <p class="dish-meta">Ready in about {{ food.prep_time_minutes }} minutes{% if not food.is_available %} · currently unavailable{% endif %}</p>
     <p class="dish-description">{{ food.description|default:"No description yet." }}</p>
+    {% if food.serving_note %}<p class="dish-note">{{ food.serving_note }}</p>{% endif %}
 
     {% if food.is_available %}
       <form class="dish-buy-form" method="post" action="{% url 'foods:cart_add' food.pk %}">

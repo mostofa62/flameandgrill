@@ -5,45 +5,91 @@ from django.core.management.base import BaseCommand
 from foods.models import Category, Food
 
 MENU = {
-    "Charcoal Grill": (
-        "Slow-cooked over live charcoal",
+    "Snacks": (
+        "Quick bites to start",
         [
-            ("Smoked Beef Brisket", Decimal("620.00"), "Twelve-hour smoked brisket sliced thick, served with pickled onion.", True, 25),
-            ("Flame Grilled Chicken Quarter", Decimal("340.00"), "Marinated quarter leg char-grilled with chili-lime butter.", True, 20),
-            ("Seekh Kebab Platter", Decimal("480.00"), "Minced beef kebabs with grilled tomato and mint chutney.", False, 18),
-            ("Grilled Prawn Skewers", Decimal("720.00"), "Tiger prawns brushed with garlic-lemongrass glaze.", False, 15),
+            ("Chicken Lollipop (4 pcs)", Decimal("11.99"), "with Thyme & Garlic Aioli.", "", False, 10),
+            ("Chicken Wings (4 pcs)", Decimal("9.99"), "(Marinated in Honey soy or Herbs, chilli and Garlic). with Smoky Buffalo Chilli Sauce.", "", False, 12),
+            ("Chatpati", Decimal("7.99"), "Chaat, Tangy chickpea chaat with chutneys and spices.", "", False, 8),
+            ("Fuchka (Pani Puri) 10 pcs", Decimal("9.99"), "Crispy shells filled with spicy tangy water.", "", False, 8),
+            ("Samosa (2 pcs)", Decimal("5.00"), "Crispy pastry filled with spiced vegetables served with mint chutney.", "", False, 8),
         ],
     ),
-    "Burgers & Sandwiches": (
-        "Toasted buns, hand-pressed patties",
+    "Charcoal Kebabs": (
+        "Charcoal-grilled kebabs",
         [
-            ("Double Smash Burger", Decimal("420.00"), "Two beef patties, cheddar, house sauce and crispy onion.", True, 15),
-            ("Flame Grill Chicken Burger", Decimal("350.00"), "Char-grilled chicken breast, slaw and smoked mayo.", False, 15),
-            ("Grilled Veggie Sandwich", Decimal("260.00"), "Courgette, pepper, halloumi and basil pesto on ciabatta.", False, 12),
+            ("Garlic Chicken Kebab", Decimal("15.95"), "Grilled chicken marinated with garlic and herbs.", "Naan, Salad & Sauce Included", False, 18),
+            ("Chicken Tikka Kebab", Decimal("15.95"), "Tender, spice marinated chicken, charcoal-grilled to perfection.", "Naan, Salad & Sauce Included", False, 18),
+            ("Chilli Chicken Kebab", Decimal("15.95"), "Spicy grilled chicken with chilli and herbs.", "Naan, Salad & Sauce Included", False, 18),
+            ("Achari Chicken Kebab", Decimal("15.95"), "Tangy chicken kebab with pickle spices.", "Naan, Salad & Sauce Included", False, 18),
+            ("Afghani Chicken Kebab", Decimal("15.95"), "Mild creamy Afghan-style grilled chicken.", "Naan, Salad & Sauce Included", False, 18),
+            ("Chicken 65 Kebab", Decimal("15.95"), "Charcoal grille, with South Indian aromatic spices.", "Naan, Salad & Sauce Included", False, 18),
         ],
     ),
-    "Sides": (
-        "Built for sharing",
+    "Lamb Kebabs": (
+        "Tender lamb, grilled over charcoal",
         [
-            ("Skin-On Fries", Decimal("150.00"), "Sea-salt fries with smoked paprika dust.", False, 8),
-            ("Grilled Corn Butter", Decimal("120.00"), "Charred corn cob tossed in garlic-herb butter.", False, 10),
-            ("Coleslaw", Decimal("90.00"), "Cabbage, carrot and buttermilk dressing.", False, 5),
-            ("Peri Peri Onion Rings", Decimal("180.00"), "Beer-battered rings with peri peri dip.", True, 10),
+            ("Lamb Boti Kebab", Decimal("16.95"), "Tender lamb cubes infused with fresh herbs and spices.", "Naan, Salad & Sauce Included", False, 20),
+            ("Lamb Seekh Kebab", Decimal("16.95"), "Spiced minced lamb, charcoal-grilled with aromatic herbs.", "Naan, Salad & Sauce Included", False, 20),
         ],
     ),
-    "Beverages": (
-        "Cold pressed and fizzy",
+    "Wraps": (
+        "Freshly wrapped and sauced",
         [
-            ("Fresh Lime Soda", Decimal("80.00"), "Sweet or salted, made to order.", False, 5),
-            ("Iced Lemon Tea", Decimal("90.00"), "Brewed black tea with lemon.", False, 5),
-            ("Mango Lassi", Decimal("150.00"), "Thick yoghurt smoothie with himsagar mango.", True, 6),
+            ("Chicken Wrap", Decimal("13.50"), "Lettuce, tomato, onion and sauce.", "", False, 12),
+            ("Lamb Wrap", Decimal("16.95"), "Lettuce, tomato, onion and sauce.", "", False, 12),
         ],
     ),
-    "Desserts": (
+    "Fish": (
+        "From the grill and the sea",
+        [
+            ("Fish of the Day - (Barramundi)", Decimal("17.95"), "Chef's special.", "", False, 15),
+        ],
+    ),
+    "Vegetarian": (
+        "Hearty vegetarian plates",
+        [
+            ("Smokehouse Eggplant Parma", Decimal("15.99"), "Golden eggplant topped with melted mozzarella and roasted Roma tomatoes, served with French couscous, French fries and salad.", "", False, 18),
+            ("Fried Rice", Decimal("12.99"), "Fragrant fried rice with fresh seasonal vegetables and fried egg.", "", False, 12),
+        ],
+    ),
+    "Noodles": (
+        "Wok-tossed noodles",
+        [
+            ("Char Kway Teow", Decimal("14.99"), "Stir-fried flat rice noodles with prawns, fish cake, egg, crisp bean sprouts, and aromatic herbs.", "", False, 15),
+            ("Mee Goreng", Decimal("14.99"), "Wok-fried Hokkien noodles with prawns, fresh tomatoes, potatoes, egg, bean curd, and bean sprouts.", "", False, 15),
+        ],
+    ),
+    "Kids Meal": (
+        "For the little ones",
+        [
+            ("Chicken nuggets & chips", Decimal("8.00"), "", "Sauce included", False, 10),
+            ("Chicken wings and Chips", Decimal("8.00"), "", "Sauce included", False, 12),
+            ("Bowl of Chips", Decimal("4.95"), "", "Sauce included", False, 8),
+        ],
+    ),
+    "Dessert": (
         "Sweet finish",
         [
-            ("Molten Chocolate Cake", Decimal("230.00"), "Warm centre, vanilla ice cream scoop.", False, 12),
-            ("Grilled Pineapple Honey", Decimal("190.00"), "Char-grilled pineapple with honey and cinnamon.", False, 8),
+            ("Traditional Rice Pudding (Firni)", Decimal("6.00"), "with Pistachios.", "", False, 5),
+            ("Gulab Jamun (2pcs)", Decimal("5.00"), "", "", False, 5),
+            ("Bibikhana Pitha", Decimal("6.00"), "Traditional Bangladeshi sweet rice cake with coconut & jaggery.", "", False, 5),
+        ],
+    ),
+    "Rice": (
+        "Rice dishes and specials",
+        [
+            ("Nasi Goreng", Decimal("15.95"), "Indonesian fried rice with chicken skewers, fried egg, fresh cucumber and tomato.", "", False, 15),
+            ("Smokehouse (Special Fried Rice)", Decimal("14.95"), "Fried rice topped with golden fried chicken, fried egg, fresh cucumber and tomato.", "", False, 15),
+        ],
+    ),
+    "Drinks": (
+        "Cold drinks and tea",
+        [
+            ("Soft Drinks", Decimal("2.50"), "", "", False, 2),
+            ("Juices", Decimal("2.50"), "", "", False, 2),
+            ("Water", Decimal("2.50"), "", "", False, 1),
+            ("Tea", Decimal("2.50"), "", "If you buy a main meal, you get tea free!", False, 3),
         ],
     ),
 }
@@ -59,13 +105,14 @@ class Command(BaseCommand):
                 name=category_name,
                 defaults={"description": description, "sort_order": order, "is_active": True},
             )
-            for name, price, blurb, popular, prep_time in dishes:
+            for name, price, blurb, serving_note, popular, prep_time in dishes:
                 _, created = Food.objects.update_or_create(
                     name=name,
                     category=category,
                     defaults={
                         "price": price,
                         "description": blurb,
+                        "serving_note": serving_note,
                         "is_popular": popular,
                         "is_available": True,
                         "prep_time_minutes": prep_time,
