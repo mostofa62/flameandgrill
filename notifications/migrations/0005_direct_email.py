@@ -39,7 +39,10 @@ class Migration(migrations.Migration):
             name="google_client_id",
             field=models.CharField(
                 blank=True,
-                help_text="From Google Cloud Console -> APIs & Services -> Credentials.",
+                help_text=(
+                    "OAuth client ID (Web application) from Google Cloud Console -> "
+                    "APIs & Services -> Credentials."
+                ),
                 max_length=255,
                 verbose_name="Google OAuth client ID",
             ),

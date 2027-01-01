@@ -50,12 +50,51 @@ Optional:
 
 ## Email on Render (Gmail API)
 
-Render blocks outbound SMTP ports (465/587), so use **Google Gmail API** in production on the free plan. It sends over HTTPS (port 443) through `notifications.backends.SiteEmailBackend`.
+Render blocks outbound SMTP ports (465/587), so use **Google Gmail API** on the free plan. It sends over HTTPS (port 443) through `notifications.backends.SiteEmailBackend`.
 
-1. In Google Cloud Console, enable the **Gmail API** and configure the OAuth consent screen.
-2. Create OAuth 2.0 client credentials and generate a refresh token with the `https://www.googleapis.com/auth/gmail.send` scope for the sending mailbox.
-3. In **Admin -> Email settings**, set mode to **Google Gmail API**, enter the sender (`from`) address, and fill in the Google client ID, client secret, and refresh token (or set the `GOOGLE_*` variables in Render). Secrets are write-only in the admin.
-4. On a VPS or paid plan that permits SMTP, switch the same admin setting to **SMTP server** and fill in the SMTP host/port/username/password.
+### What credential you need
+
+For this web application (`https://flameandgrillsmokehouse.com.au`), create an **OAuth 2.0 Client ID of type "Web application"**, plus its **Client secret** and a **Refresh token** for the mailbox that sends the emails.
+
+- **Credential type:** *OAuth client ID* → Application type **Web application** (Google's OAuth 2.0 Playground requires a Web application client when you supply your own credentials).
+- **Authorized redirect URIs** (needed once, to generate the refresh token in the Playground):
+  - `https://developers.google.com/oauth2playground`
+  - `https://developers.google.com/oauth2playground/redirectUrl`
+  - You do **not** need a redirect URI on `flameandgrillsmokehouse.com.au` for the current setup: the app sends with the stored refresh token and never redirects customers to Google. If you later add an in-admin "Connect Google" button, you would register that callback URL on your domain here.
+  - **Authorized JavaScript origins** are not needed (this is server-side only).
+- **Required scope:** `https://www.googleapis.com/auth/gmail.send` (send-only; no need for full mailbox access).
+- **Not needed:** a service account, domain-wide delegation, or an API key. A service account cannot send as a personal Gmail address without Google Workspace delegation.
+- **Sending mailbox:** the Google account you authorize during token generation. Use `orders@flameandgrillsmokehouse.com.au` if your domain is on Google Workspace (also set up SPF/DKIM/DMARC DNS records for the domain so mail reaches inbox), or your personal Gmail otherwise. The **From address** in the admin must be that exact mailbox or a verified "Send mail as" alias of it, or the Gmail API rejects the message.
+
+### Step-by-step setup
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project.
+2. **APIs & Services → Library → Gmail API → Enable.**
+3. **APIs & Services → OAuth consent screen:**
+   - App name: `Flame & Grill Smokehouse`; **Application home page:** `https://flameandgrillsmokehouse.com.au`.
+   - User type: **External** for a personal Gmail account, or **Internal** if `flameandgrillsmokehouse.com.au` is on Google Workspace.
+   - Add the sending mailbox (e.g. `orders@flameandgrillsmokehouse.com.au`) as a **Test user** while the app is in *Testing*.
+   - Add the scope `https://www.googleapis.com/auth/gmail.send` (or `.../auth/gmail.compose`, which also includes send).
+4. **APIs & Services → Credentials → Create Credentials → OAuth client ID:**
+   - Application type: **Web application**, name e.g. `Flame & Grill Smokehouse mail`.
+   - Under **Authorized redirect URIs**, add both Playground URLs listed above and save.
+   - Copy the **Client ID** and **Client secret**.
+5. **Generate the refresh token once** (using [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground)):
+   - Click the gear icon → **OAuth flow:** Server-side, **Access type:** Offline → check **Use your own OAuth credentials** → enter the Client ID and Client secret.
+   - In Step 1, select **Gmail API v1 → `https://www.googleapis.com/auth/gmail.send`**, then **Authorize APIs**.
+   - Sign in as the **exact mailbox that will send the site's emails** and approve access (for an unverified app: *Advanced → Go to Flame & Grill Smokehouse (unsafe)*).
+   - In Step 2, click **Exchange authorization code for tokens** and copy the **Refresh token** (it starts with `1//...`).
+   - If the consent screen is *External* and still in **Testing**, refresh tokens expire after 7 days and the sending mailbox must be listed as a **Test user**. Publish the app (or use Workspace **Internal**) for a long-lived token.
+6. In **Admin → Email settings**, set:
+   - **Mode:** `Google Gmail API (HTTPS - works on Render)`
+   - **From address:** `orders@flameandgrillsmokehouse.com.au` (the mailbox authorized in step 5)
+   - **Google OAuth client ID**, **Google OAuth client secret**, **Google OAuth refresh token**
+   - Alternatively set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REFRESH_TOKEN` as Render environment variables; admin values take precedence over the env fallbacks. The **From address** is always taken from the admin row.
+   - Secrets are write-only in the admin: leaving a secret box empty keeps the saved value.
+
+7. Place a test order (or request a password reset) and check the receiving inbox and Render logs.
+
+On a VPS or paid plan that permits SMTP, switch the same admin setting to **SMTP server** and fill in the SMTP host/port/username/password.
 
 Emails are sent directly with the request; no queue or scheduler is involved.
 
@@ -76,5 +115,5 @@ The build runs migrations automatically. After deploy:
 ## Notes
 
 - On Render free instances, the filesystem is ephemeral. Uploaded media stored locally will be lost on redeploy/restart; use ImageKit for persistent media.
-- Notifications/emails are recorded in the database and sent by the app when the related action happens.
+- Emails are sent directly when the related action happens; there is no notification table or queue.
 - If you need scheduled/background processing in the future, add it as a separate design choice; it is intentionally not part of this setup.

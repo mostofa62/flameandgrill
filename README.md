@@ -73,12 +73,14 @@ Outgoing mail is configured from the Django admin (**Email settings**). Choose o
 - **Google Gmail API** - sends over HTTPS (port 443), so it works on Render where SMTP ports are blocked
 - **SMTP server** - regular SMTP, works on a VPS / paid plan
 
-To use the Gmail API:
+To use the Gmail API for `flameandgrillsmokehouse.com.au` you need an **OAuth 2.0 Client ID (Web application)**, its **Client secret**, and a **Refresh token** authorized for the sending mailbox with the `gmail.send` scope (no service account or API key):
 
-1. Enable the **Gmail API** in Google Cloud Console and configure an OAuth consent screen.
-2. Create **OAuth client ID** credentials (Desktop app / Web application) and copy the client ID and secret.
-3. Generate a **refresh token** for the mailbox that will send mail (with the `gmail.send` scope).
-4. Enter the client ID, client secret, refresh token, and sender address in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
+1. Enable the **Gmail API** in Google Cloud Console and configure the OAuth consent screen (home page `https://flameandgrillsmokehouse.com.au`; add the sending mailbox as a Test user if in Testing).
+2. **Credentials → Create Credentials → OAuth client ID → Web application**, with the OAuth Playground redirect URIs registered; copy the client ID and secret.
+3. Generate a refresh token once via the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) using your own client ID/secret and the `https://www.googleapis.com/auth/gmail.send` scope, signing in as the sending mailbox.
+4. Enter the client ID, client secret, refresh token, and sender address (the same mailbox) in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
+
+See `DEPLOYMENT_GUIDE.md` → **Email on Render (Gmail API)** for the exact redirect URIs, step-by-step instructions, and the 7-day refresh token expiry of an unpublished External app.
 
 Emails are sent directly when the related action happens: order confirmations (including sign-in email and claim/registration details), password reset links, and change-password OTP codes. There is no queue, scheduler, or notification table.
 

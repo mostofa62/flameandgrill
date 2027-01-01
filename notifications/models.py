@@ -45,7 +45,10 @@ class EmailSetting(SingletonModel):
         "Google OAuth client ID",
         max_length=255,
         blank=True,
-        help_text="From Google Cloud Console -> APIs & Services -> Credentials.",
+        help_text=(
+            "OAuth client ID (Web application) from Google Cloud Console -> "
+            "APIs & Services -> Credentials."
+        ),
     )
     google_client_secret = models.CharField(
         "Google OAuth client secret",
