@@ -1,18 +1,9 @@
 """Django settings for the flame_grill project (Flame & Grill food ordering site)."""
 
-import warnings
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
-
-# Django-Q 1.3.9 still imports pkg_resources. requirements.txt pins the last setuptools
-# release that ships it, so the deprecation notice is expected noise on every start.
-warnings.filterwarnings(
-    "ignore",
-    message="pkg_resources is deprecated as an API",
-    category=UserWarning,
-)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -64,7 +55,6 @@ INSTALLED_APPS = [
     "users",
     "foods",
     "notifications",
-    "django_q",
 ]
 
 MIDDLEWARE = [
@@ -217,41 +207,6 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 EMAIL_BACKEND = "notifications.backends.SiteEmailBackend"
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Flame & Grill <orders@flameandgrill.local>")
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
-
-# --- Django-Q task queue ---------------------------------------------------------------
-# The ORM broker stores queued tasks in PostgreSQL, so no Redis/broker service is needed.
-# `python manage.py qcluster` executes queued tasks and drives the scheduler. Gunicorn does
-# not start it. Render's free plan has no Background Worker, so start.sh launches qcluster
-# in the same Web Service as Gunicorn; a paid plan can give qcluster its own worker instead.
-#
-# Local development without qcluster can set Q_CLUSTER_SYNC=true: tasks then run inside the
-# request process. Trade-off: a slow send delays that request, and the scheduled retry sweep
-# does not run (use `python manage.py dispatch_notifications` manually).
-Q_CLUSTER = {
-    "name": env("Q_CLUSTER_NAME", default="flameandgrill"),
-    "workers": env.int("Q_CLUSTER_WORKERS", default=2),
-    "timeout": env.int("Q_CLUSTER_TIMEOUT", default=300),
-    "retry": env.int("Q_CLUSTER_RETRY", default=360),
-    "queue_limit": env.int("Q_CLUSTER_QUEUE_LIMIT", default=50),
-    "save_limit": env.int("Q_CLUSTER_SAVE_LIMIT", default=250),
-    "orm": "default",
-    "sync": env.bool("Q_CLUSTER_SYNC", default=False),
-    "catch_up": env.bool("Q_CLUSTER_CATCH_UP", default=False),
-    "scheduler": env.bool("Q_CLUSTER_SCHEDULER", default=True),
-    "label": "Django Q",
-}
-
-# Django-Q keeps a row for every finished task (Admin -> Successful tasks / Failed tasks).
-# `save_limit` only trims successful rows by count and never trims failed ones, so a periodic
-# schedule (notifications.maintenance.purge_finished_tasks) deletes them by age instead.
-# Failures default to a longer window because they are the ones worth reading after the fact.
-Q_TASK_SUCCESS_RETENTION_HOURS = env.int("Q_TASK_SUCCESS_RETENTION_HOURS", default=24)
-Q_TASK_FAILURE_RETENTION_HOURS = env.int("Q_TASK_FAILURE_RETENTION_HOURS", default=168)
-# How often that cleanup runs. Migration 0004 reads this once, when it seeds the schedule row;
-# afterwards the row itself (Admin -> Scheduled tasks) is the source of truth, so admin edits
-# are not clobbered on redeploy. Use 24 for a once-a-day (e.g. late-night) cleanup. Clamped to
-# at least 1 hour so a stray 0 cannot turn it into a every-minute queued task on the free plan.
-Q_TASK_CLEANUP_INTERVAL_HOURS = max(1, env.int("Q_TASK_CLEANUP_INTERVAL_HOURS", default=1))
 
 NOTIFICATION_MAX_ATTEMPTS = env.int("NOTIFICATION_MAX_ATTEMPTS", default=5)
 NOTIFICATION_RETRY_BASE_SECONDS = env.int("NOTIFICATION_RETRY_BASE_SECONDS", default=60)

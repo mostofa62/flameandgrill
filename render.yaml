@@ -2,14 +2,7 @@
 #
 # This file only affects services deployed through a Render Blueprint. A Web Service created
 # manually in the dashboard ignores it: set that service's Start Command to `bash start.sh`
-# and add the environment variables yourself (see DEPLOYMENT_GUIDE.md → Deploy manually).
-#
-# Default layout: the free plan, with a single Web Service. `start.sh` launches Gunicorn
-# together with Django-Q's `qcluster`, so queued tasks AND the scheduled retry sweep run
-# even though the free plan has no Background Worker.
-#
-# Paid layout: uncomment the `worker` service below, set RUN_QCLUSTER=false on the web
-# service, and move Q_CLUSTER_SYNC=false to both services. The worker then owns the queue.
+# and add the environment variables yourself (see DEPLOYMENT_GUIDE.md).
 
 services:
   - type: web
@@ -20,7 +13,6 @@ services:
       pip install -r requirements.txt &&
       python manage.py collectstatic --noinput &&
       python manage.py migrate --noinput
-    # start.sh runs Gunicorn and qcluster side by side; qcluster also runs the scheduler.
     startCommand: bash start.sh
     healthCheckPath: /
     envVars:
@@ -46,54 +38,7 @@ services:
       # (ImageKit-hosted photos keep being served); empty = auto from the keys above.
       - key: IMAGEKIT_ENABLED
         sync: false
-      # qcluster runs in this service; the web process only enqueues.
-      - key: Q_CLUSTER_SYNC
-        value: "false"
-      # One queue worker keeps the 512 MB free instance within memory.
-      - key: Q_CLUSTER_WORKERS
-        value: "1"
-      # One Gunicorn worker plus one queue worker fits the 512 MB / 0.1 CPU free instance.
       - key: WEB_CONCURRENCY
         value: "1"
-      # Keep qcluster's stdout unbuffered so its logs show up in Render promptly.
       - key: PYTHONUNBUFFERED
         value: "1"
-
-  # --- Paid asynchronous mode -----------------------------------------------------------
-  # Free instances have no Background Worker, which is why the default above bundles
-  # qcluster into the web service. On a paid plan, give the queue its own service:
-  #
-  # 1. Uncomment this block.
-  # 2. Set RUN_QCLUSTER=false on the web service above (and keep Q_CLUSTER_SYNC=false).
-  # 3. Deploy. The worker runs qcluster exactly once and owns the scheduler.
-  #
-  # - type: worker
-  #   name: flameandgrill-worker
-  #   runtime: python
-  #   plan: starter
-  #   buildCommand: pip install -r requirements.txt
-  #   startCommand: python manage.py qcluster
-  #   envVars:
-  #     - key: PYTHON_VERSION
-  #       value: 3.12.11
-  #     - key: DJANGO_SECRET_KEY
-  #       fromService:
-  #         type: web
-  #         name: flameandgrill
-  #         envVarKey: DJANGO_SECRET_KEY
-  #     - key: DEBUG
-  #       value: "false"
-  #     - key: ALLOWED_HOSTS
-  #       fromService:
-  #         type: web
-  #         name: flameandgrill
-  #         envVarKey: ALLOWED_HOSTS
-  #     - key: DATABASE_URL
-  #       fromService:
-  #         type: web
-  #         name: flameandgrill
-  #         envVarKey: DATABASE_URL
-  #     - key: Q_CLUSTER_SYNC
-  #       value: "false"
-  #     - key: Q_CLUSTER_WORKERS
-  #       value: "2"

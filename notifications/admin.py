@@ -1,9 +1,9 @@
 from django.contrib import admin
-from django.utils import timezone
 from solo.admin import SingletonModelAdmin
 
 from .forms import EmailSettingForm
 from .models import EmailSetting, Notification
+from .sending import send_notification
 
 
 @admin.register(EmailSetting)
@@ -38,7 +38,7 @@ class EmailSettingAdmin(SingletonModelAdmin):
 
 @admin.register(Notification)
 class NotificationAdmin(admin.ModelAdmin):
-    """The ledger of what the site owes its customers: sent, waiting, or given up - and why."""
+    """Notification records: sent, pending, or failed."""
 
     list_display = (
         "recipient",
@@ -60,14 +60,18 @@ class NotificationAdmin(admin.ModelAdmin):
     def tries(self, obj):
         return f"{obj.attempts}/{obj.max_attempts}"
 
-    @admin.action(description="Put these back in the queue with a fresh set of attempts")
+    @admin.action(description="Send these messages again now")
     def resend(self, request, queryset):
-        # Making the rows due is enough - the scheduled sweep finds them within the next
-        # interval, so this does not depend on reaching the queue from the admin's process.
-        queued = queryset.update(
-            status=Notification.PENDING,
-            attempts=0,
-            last_error="",
-            next_attempt_at=timezone.now(),
-        )
-        self.message_user(request, f"{queued} message(s) queued for the next sweep.")
+        sent = 0
+        for notification in queryset:
+            notification.status = Notification.PENDING
+            notification.attempts = 0
+            notification.last_error = ""
+            notification.mark_attempted()
+            try:
+                send_notification(notification)
+                notification.mark_sent()
+                sent += 1
+            except Exception as exc:
+                notification.record_failure(exc)
+        self.message_user(request, f"{sent} of {queryset.count()} message(s) sent.")
