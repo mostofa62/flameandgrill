@@ -5,7 +5,7 @@ control them (length, expiry, waiting time, tries) live in the ``OtpSetting`` ro
 read at the moment they matter so a change takes effect without a restart.
 """
 
-from notifications.outbox import queue_otp_code
+from notifications.outbox import send_otp_code
 
 from .models import OtpChallenge, OtpSetting
 
@@ -25,7 +25,8 @@ def send_change_password_code(user):
     if OtpChallenge.sends_in_window(user) >= setting.max_sends_per_day:
         return "spent", 0
     challenge, code = OtpChallenge.issue(user, setting)
-    queue_otp_code(user.email, code, setting.expires_minutes, name=user.get_short_name())
+    if not send_otp_code(user.email, code, setting.expires_minutes, name=user.get_short_name()):
+        return "failed", 0
     return "sent", challenge.seconds_left()
 
 

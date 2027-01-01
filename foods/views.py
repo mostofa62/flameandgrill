@@ -5,7 +5,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from notifications.outbox import queue_order_confirmation
+from notifications.outbox import send_order_confirmation
 from users.claims import claim_url
 from users.models import User
 
@@ -143,7 +143,7 @@ def checkout(request):
                 unit_price=line["food"].price,
             )
         cart.clear()
-        queue_order_confirmation(
+        send_order_confirmation(
             order,
             order_url=request.build_absolute_uri(order.get_absolute_url()),
             claim_url=(

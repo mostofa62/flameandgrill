@@ -1,33 +1,66 @@
-from datetime import timedelta
-
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
 from solo.models import SingletonModel
 
 
 class EmailSetting(SingletonModel):
-    """One-row mail configuration edited from the admin: where order emails go and how they leave."""
+    """One-row mail configuration edited from the admin: how each message leaves.
+
+    Three transports are supported:
+
+    * ``console`` - writes messages to the server log (development);
+    * ``gmail_api`` - sends through the Gmail API over HTTPS (port 443), which works on
+      Render where outbound SMTP ports are blocked;
+    * ``smtp`` - sends through a regular SMTP server (works on a VPS / paid plan).
+
+    Google OAuth credentials can be entered here or supplied through environment variables
+    (``GOOGLE_CLIENT_ID``, ``GOOGLE_CLIENT_SECRET``, ``GOOGLE_REFRESH_TOKEN``). Secrets are
+    write-only in the admin: leaving the box blank keeps the previously saved value.
+    """
 
     CONSOLE = "console"
+    GMAIL_API = "gmail_api"
     SMTP = "smtp"
     MODE_CHOICES = [
         (CONSOLE, "Console (write to the server log, never really send)"),
-        (SMTP, "Actual (send through an SMTP server)"),
+        (GMAIL_API, "Google Gmail API (HTTPS - works on Render)"),
+        (SMTP, "SMTP server (works on VPS / paid plans)"),
     ]
 
     mode = models.CharField(
         max_length=10,
         choices=MODE_CHOICES,
         default=CONSOLE,
-        help_text="Console keeps development quiet. Actual needs the server details below.",
+        help_text="Use Google Gmail API on Render; SMTP is blocked there.",
     )
     from_address = models.EmailField(
         "from address",
         max_length=254,
         blank=True,
-        help_text="The address customers see, and the one every message from this site is sent from.",
+        help_text="The address customers see, and the Gmail account that sends the messages.",
     )
+
+    # --- Gmail API (OAuth 2.0 refresh token) -------------------------------------------
+    google_client_id = models.CharField(
+        "Google OAuth client ID",
+        max_length=255,
+        blank=True,
+        help_text="From Google Cloud Console -> APIs & Services -> Credentials.",
+    )
+    google_client_secret = models.CharField(
+        "Google OAuth client secret",
+        max_length=255,
+        blank=True,
+        help_text="Write-only. Leave empty to keep the secret already stored, or set GOOGLE_CLIENT_SECRET in the environment.",
+    )
+    google_refresh_token = models.CharField(
+        "Google OAuth refresh token",
+        max_length=512,
+        blank=True,
+        help_text="Write-only. Leave empty to keep the token already stored, or set GOOGLE_REFRESH_TOKEN in the environment.",
+    )
+
+    # --- SMTP --------------------------------------------------------------------------
     host = models.CharField(max_length=253, blank=True, help_text="smtp.example.com")
     port = models.PositiveIntegerField(default=587)
     username = models.CharField(max_length=254, blank=True)
@@ -55,8 +88,38 @@ class EmailSetting(SingletonModel):
         return f"Email settings ({self.get_mode_display()})"
 
     @property
+    def uses_gmail_api(self):
+        return self.mode == self.GMAIL_API
+
+    @property
     def uses_smtp(self):
         return self.mode == self.SMTP
+
+    # Environment values take precedence when a secret was not entered in the admin, so
+    # Docker/Render deployments can keep credentials out of the database if they prefer.
+    @property
+    def effective_client_id(self):
+        return self.google_client_id or getattr(settings, "GOOGLE_CLIENT_ID", "")
+
+    @property
+    def effective_client_secret(self):
+        return self.google_client_secret or getattr(settings, "GOOGLE_CLIENT_SECRET", "")
+
+    @property
+    def effective_refresh_token(self):
+        return self.google_refresh_token or getattr(settings, "GOOGLE_REFRESH_TOKEN", "")
+
+    @property
+    def is_gmail_ready(self):
+        return (
+            self.uses_gmail_api
+            and bool(
+                self.from_address
+                and self.effective_client_id
+                and self.effective_client_secret
+                and self.effective_refresh_token
+            )
+        )
 
     @property
     def is_smtp_ready(self):
@@ -67,86 +130,10 @@ class EmailSetting(SingletonModel):
     def password_is_set(self):
         return bool(self.password)
 
-
-class Notification(models.Model):
-    """A message the site owes somebody, recorded in the database with its send status."""
-
-    EMAIL = "email"
-    SMS = "sms"
-    CHANNEL_CHOICES = [
-        (EMAIL, "Email"),
-        (SMS, "SMS"),
-    ]
-
-    PENDING = "pending"
-    SENT = "sent"
-    FAILED = "failed"
-    STATUS_CHOICES = [
-        (PENDING, "Waiting to be sent"),
-        (SENT, "Sent"),
-        (FAILED, "Gave up"),
-    ]
-
-    channel = models.CharField(max_length=10, choices=CHANNEL_CHOICES, default=EMAIL)
-    order = models.ForeignKey(
-        "foods.Order",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="notifications",
-    )
-    recipient = models.CharField(max_length=254, help_text="Email address or phone number, depending on the channel.")
-    subject = models.CharField(max_length=255, blank=True)
-    body = models.TextField(help_text="Rendered when the order was placed, so the customer gets what they were told then.")
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING, db_index=True)
-    attempts = models.PositiveIntegerField(default=0)
-    max_attempts = models.PositiveIntegerField(default=5)
-    last_error = models.TextField(blank=True)
-    next_attempt_at = models.DateTimeField(default=timezone.now, db_index=True)
-    sent_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ("-created_at",)
-        indexes = [
-            models.Index(fields=["status", "next_attempt_at"], name="notification_due_lookup"),
-        ]
-        verbose_name = "notification"
-        verbose_name_plural = "notifications"
-
-    def __str__(self):
-        return f"{self.get_channel_display()} to {self.recipient} ({self.get_status_display()})"
+    @property
+    def google_secret_is_set(self):
+        return bool(self.effective_client_secret)
 
     @property
-    def can_retry(self):
-        return self.attempts < self.max_attempts
-
-    def retry_in(self):
-        """How long to wait after a failed try: the environment's base doubled per attempt, clipped."""
-        seconds = min(
-            settings.NOTIFICATION_RETRY_BASE_SECONDS * 2 ** max(self.attempts - 1, 0),
-            settings.NOTIFICATION_RETRY_MAX_SECONDS,
-        )
-        return timedelta(seconds=seconds)
-
-    def mark_attempted(self):
-        """Count the try and record when the next retry would be due."""
-        self.attempts += 1
-        self.status = self.PENDING
-        self.next_attempt_at = timezone.now() + self.retry_in()
-        self.save(update_fields=["attempts", "status", "next_attempt_at", "updated_at"])
-
-    def mark_sent(self):
-        self.status = self.SENT
-        self.sent_at = timezone.now()
-        self.next_attempt_at = self.sent_at
-        self.last_error = ""
-        self.save(update_fields=["status", "sent_at", "next_attempt_at", "last_error", "updated_at"])
-
-    def record_failure(self, error):
-        """Keep the backoff the attempt already set; only give up once the attempts run out."""
-        self.last_error = str(error)[:2000]
-        if not self.can_retry:
-            self.status = self.FAILED
-        self.save(update_fields=["last_error", "status", "updated_at"])
+    def google_token_is_set(self):
+        return bool(self.effective_refresh_token)

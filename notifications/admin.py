@@ -2,19 +2,35 @@ from django.contrib import admin
 from solo.admin import SingletonModelAdmin
 
 from .forms import EmailSettingForm
-from .models import EmailSetting, Notification
-from .sending import send_notification
+from .models import EmailSetting
 
 
 @admin.register(EmailSetting)
 class EmailSettingAdmin(SingletonModelAdmin):
-    """The one place mail is configured: a mode switch plus the server it would dial."""
+    """The one place mail is configured: transport switch plus its credentials."""
 
     form = EmailSettingForm
-    readonly_fields = ("password_state",)
+    readonly_fields = ("password_state", "google_secret_state", "google_token_state")
     fieldsets = (
         ("Delivery", {"fields": ("mode",)}),
         ("Sender", {"fields": ("from_address",)}),
+        (
+            "Google Gmail API (HTTPS)",
+            {
+                "fields": (
+                    "google_client_id",
+                    "google_client_secret",
+                    "google_refresh_token",
+                    "google_secret_state",
+                    "google_token_state",
+                ),
+                "description": (
+                    "Gmail API works on Render because it uses HTTPS (port 443). "
+                    "Create OAuth client credentials in Google Cloud Console, enable the Gmail API, "
+                    "and generate a refresh token for the sending mailbox."
+                ),
+            },
+        ),
         (
             "SMTP server",
             {
@@ -31,47 +47,14 @@ class EmailSettingAdmin(SingletonModelAdmin):
         ),
     )
 
+    @admin.display(description="Client secret in the database")
+    def google_secret_state(self, obj):
+        return "Saved" if obj.google_secret_is_set else "Not saved yet"
+
+    @admin.display(description="Refresh token in the database")
+    def google_token_state(self, obj):
+        return "Saved" if obj.google_token_is_set else "Not saved yet"
+
     @admin.display(description="Password in the database")
     def password_state(self, obj):
         return "Saved" if obj.password_is_set else "Not saved yet"
-
-
-@admin.register(Notification)
-class NotificationAdmin(admin.ModelAdmin):
-    """Notification records: sent, pending, or failed."""
-
-    list_display = (
-        "recipient",
-        "channel",
-        "order",
-        "status",
-        "tries",
-        "next_attempt_at",
-        "sent_at",
-        "created_at",
-    )
-    list_filter = ("channel", "status", "created_at")
-    search_fields = ("recipient", "subject", "order__reference")
-    date_hierarchy = "created_at"
-    readonly_fields = ("attempts", "last_error", "sent_at", "created_at", "updated_at")
-    actions = ("resend",)
-
-    @admin.display(description="Tries")
-    def tries(self, obj):
-        return f"{obj.attempts}/{obj.max_attempts}"
-
-    @admin.action(description="Send these messages again now")
-    def resend(self, request, queryset):
-        sent = 0
-        for notification in queryset:
-            notification.status = Notification.PENDING
-            notification.attempts = 0
-            notification.last_error = ""
-            notification.mark_attempted()
-            try:
-                send_notification(notification)
-                notification.mark_sent()
-                sent += 1
-            except Exception as exc:
-                notification.record_failure(exc)
-        self.message_user(request, f"{sent} of {queryset.count()} message(s) sent.")

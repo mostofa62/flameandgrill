@@ -119,6 +119,8 @@ def password_change(request):
             )
         elif state == "spent":
             messages.error(request, "This account has had its codes for today. Try again tomorrow.")
+        elif state == "failed":
+            messages.error(request, "We could not send the code email. Please try again later.")
         else:
             messages.info(request, "The site is not asking for emailed codes right now.")
         return redirect("accounts:password_change")

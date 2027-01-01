@@ -202,15 +202,16 @@ LOGOUT_REDIRECT_URL = "foods:home"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Outbound mail. The Email Settings row in the admin picks console or SMTP when the message
-# actually leaves, so these are the transport-independent fallbacks behind it.
+# Outbound mail. The Email Settings row in the admin picks Console, Gmail API (HTTPS, works on
+# Render), or SMTP (works on a VPS / paid plan). These env values are transport-independent
+# fallbacks; Google OAuth values may also be entered in the admin or set here.
 EMAIL_BACKEND = "notifications.backends.SiteEmailBackend"
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Flame & Grill <orders@flameandgrill.local>")
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
 
-NOTIFICATION_MAX_ATTEMPTS = env.int("NOTIFICATION_MAX_ATTEMPTS", default=5)
-NOTIFICATION_RETRY_BASE_SECONDS = env.int("NOTIFICATION_RETRY_BASE_SECONDS", default=60)
-NOTIFICATION_RETRY_MAX_SECONDS = env.int("NOTIFICATION_RETRY_MAX_SECONDS", default=3600)
+GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", default="")
+GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", default="")
+GOOGLE_REFRESH_TOKEN = env("GOOGLE_REFRESH_TOKEN", default="")
 
 LOG_LEVEL = env("DJANGO_LOG_LEVEL", default="INFO")
 LOGGING = {

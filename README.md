@@ -63,13 +63,24 @@ See `.env.example` for the full list. The important ones are:
 | `ALLOWED_HOSTS` | Comma-separated hostnames |
 | `CSRF_TRUSTED_ORIGINS` | Comma-separated trusted origins |
 | `IMAGEKIT_PRIVATE_KEY` / `IMAGEKIT_URL_ENDPOINT` | Optional media storage on ImageKit |
-| `NOTIFICATION_MAX_ATTEMPTS` | Max send attempts recorded for a notification |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REFRESH_TOKEN` | Optional Gmail API OAuth credentials (fallback for admin fields) |
 
-## Email / notifications
+## Email
 
-Outgoing mail is configured from the Django admin (**Email settings**). The app can use console output (development) or SMTP (real delivery), based on that admin setting.
+Outgoing mail is configured from the Django admin (**Email settings**). Choose one transport:
 
-Notifications are recorded in the database. Order confirmations and password reset / OTP emails are sent after the related action completes.
+- **Console** - writes messages to the server log (development)
+- **Google Gmail API** - sends over HTTPS (port 443), so it works on Render where SMTP ports are blocked
+- **SMTP server** - regular SMTP, works on a VPS / paid plan
+
+To use the Gmail API:
+
+1. Enable the **Gmail API** in Google Cloud Console and configure an OAuth consent screen.
+2. Create **OAuth client ID** credentials (Desktop app / Web application) and copy the client ID and secret.
+3. Generate a **refresh token** for the mailbox that will send mail (with the `gmail.send` scope).
+4. Enter the client ID, client secret, refresh token, and sender address in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
+
+Emails are sent directly when the related action happens: order confirmations (including sign-in email and claim/registration details), password reset links, and change-password OTP codes. There is no queue, scheduler, or notification table.
 
 ## Commands
 

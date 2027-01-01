@@ -46,6 +46,18 @@ Optional:
 | `WEB_CONCURRENCY` | Gunicorn workers (default `2`, use `1` on small instances) |
 | `PYTHONUNBUFFERED` | `1` for prompt logs |
 | `ADMIN_SETUP_TOKEN` | Optional token for one-time `/accounts/setup/` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REFRESH_TOKEN` | Optional env fallback for Gmail API OAuth credentials (can also be set in Admin -> Email settings) |
+
+## Email on Render (Gmail API)
+
+Render blocks outbound SMTP ports (465/587), so use **Google Gmail API** in production on the free plan. It sends over HTTPS (port 443) through `notifications.backends.SiteEmailBackend`.
+
+1. In Google Cloud Console, enable the **Gmail API** and configure the OAuth consent screen.
+2. Create OAuth 2.0 client credentials and generate a refresh token with the `https://www.googleapis.com/auth/gmail.send` scope for the sending mailbox.
+3. In **Admin -> Email settings**, set mode to **Google Gmail API**, enter the sender (`from`) address, and fill in the Google client ID, client secret, and refresh token (or set the `GOOGLE_*` variables in Render). Secrets are write-only in the admin.
+4. On a VPS or paid plan that permits SMTP, switch the same admin setting to **SMTP server** and fill in the SMTP host/port/username/password.
+
+Emails are sent directly with the request; no queue or scheduler is involved.
 
 ## Deploy steps
 
@@ -59,7 +71,7 @@ The build runs migrations automatically. After deploy:
 
 - Open `/admin/` and sign in.
 - If no superuser exists yet, use the one-time setup route if enabled/configured for your workflow.
-- Configure **Email settings** in admin for real SMTP delivery.
+- Configure **Email settings** in admin for real delivery (Google Gmail API on Render, SMTP on a VPS).
 
 ## Notes
 

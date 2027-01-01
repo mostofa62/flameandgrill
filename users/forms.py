@@ -8,7 +8,7 @@ from django.contrib.auth.forms import UserCreationForm
 from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
 
-from notifications.outbox import queue_password_reset
+from notifications.outbox import send_password_reset
 
 from .models import OtpSetting, User
 from .otp import check_change_password_code
@@ -160,10 +160,9 @@ class PasswordResetRequestForm(PasswordResetForm):
         to_email,
         html_email_template_name=None,
     ):
-        # Record the reset message as a Notification row (actual sending is disabled).
         subject = "".join(render_to_string(subject_template_name, context).splitlines()).strip()
         body = render_to_string(email_template_name, context)
-        queue_password_reset(to_email, subject, body)
+        send_password_reset(to_email, subject, body)
 
 
 class SetNewPasswordForm(SetPasswordForm):
