@@ -73,14 +73,16 @@ Outgoing mail is configured from the Django admin (**Email settings**). Choose o
 - **Google Gmail API** - sends over HTTPS (port 443), so it works on Render where SMTP ports are blocked
 - **SMTP server** - regular SMTP, works on a VPS / paid plan
 
-To use the Gmail API for `flameandgrillsmokehouse.com.au` you need an **OAuth 2.0 Client ID (Web application)**, its **Client secret**, and a **Refresh token** authorized for the sending mailbox with the `gmail.send` scope (no service account or API key):
+This deployment sends from the free personal Gmail **`grilledempire111@gmail.com`** (Google Workspace is paid and not required). Customers see that address in the `From` header; `flameandgrillsmokehouse.com.au` is only the website domain.
 
-1. Enable the **Gmail API** in Google Cloud Console and configure the OAuth consent screen (home page `https://flameandgrillsmokehouse.com.au`; add the sending mailbox as a Test user if in Testing).
-2. **Credentials → Create Credentials → OAuth client ID → Web application**, with the OAuth Playground redirect URIs registered; copy the client ID and secret.
-3. Generate a refresh token once via the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) using your own client ID/secret and the `https://www.googleapis.com/auth/gmail.send` scope, signing in as the sending mailbox.
-4. Enter the client ID, client secret, refresh token, and sender address (the same mailbox) in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
+To use the Gmail API you need an **OAuth 2.0 Client ID (Web application)**, its **Client secret**, and a **Refresh token** authorized for `grilledempire111@gmail.com` with the `gmail.send` scope (no service account or API key):
 
-See `DEPLOYMENT_GUIDE.md` → **Email on Render (Gmail API)** for the exact redirect URIs, step-by-step instructions, and the 7-day refresh token expiry of an unpublished External app.
+1. Sign in as `grilledempire111@gmail.com` and use Google's [Personal mode onboarding](https://console.cloud.google.com/auth/overview/personal) to create the project and a **Web application** OAuth client (register the OAuth Playground redirect URIs from the guide). Personal mode requires no verification and no 7-day refresh-token expiry.
+2. Enable the **Gmail API** and allow the `https://www.googleapis.com/auth/gmail.send` scope if prompted.
+3. Generate a refresh token once in the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) using your own client ID/secret, signing in as `grilledempire111@gmail.com`.
+4. Enter the client ID, client secret, refresh token, and `grilledempire111@gmail.com` as **From address** in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
+
+See `DEPLOYMENT_GUIDE.md` → **Email on Render (Gmail API)** for exact redirect URIs, step-by-step instructions, and how to switch to a domain/Workspace sender or SMTP later.
 
 Emails are sent directly when the related action happens: order confirmations (including sign-in email and claim/registration details), password reset links, and change-password OTP codes. There is no queue, scheduler, or notification table.
 

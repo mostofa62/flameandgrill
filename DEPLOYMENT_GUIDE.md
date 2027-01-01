@@ -50,53 +50,58 @@ Optional:
 
 ## Email on Render (Gmail API)
 
-Render blocks outbound SMTP ports (465/587), so use **Google Gmail API** on the free plan. It sends over HTTPS (port 443) through `notifications.backends.SiteEmailBackend`.
+Render blocks outbound SMTP ports (465/587), so this site sends through **Google Gmail API** over HTTPS (port 443) via `notifications.backends.SiteEmailBackend`.
+
+### Sending from regular Gmail (no Workspace needed)
+
+- **Google Workspace is paid** (a per-user subscription). You do **not** need it — this setup uses your free personal Gmail **`grilledempire111@gmail.com`**.
+- Your website is `https://flameandgrillsmokehouse.com.au`, but emails (order confirmations with account/sign-in details, password resets, OTP codes) arrive **From: `grilledempire111@gmail.com`**. The `From address` must be the exact Gmail account you authorize (or a verified "Send mail as" alias of it); the Gmail API rejects other senders.
+- Personal Gmail's free sending limit is roughly 500 messages/day, which is plenty for this site.
+- **Google Cloud / Gmail API itself is free** at this volume (no card required for the free tier).
 
 ### What credential you need
 
-For this web application (`https://flameandgrillsmokehouse.com.au`), create an **OAuth 2.0 Client ID of type "Web application"**, plus its **Client secret** and a **Refresh token** for the mailbox that sends the emails.
+**An OAuth 2.0 Client ID (Web application) + its Client secret + a Refresh token**, created in **Personal mode** for `grilledempire111@gmail.com`:
 
-- **Credential type:** *OAuth client ID* → Application type **Web application** (Google's OAuth 2.0 Playground requires a Web application client when you supply your own credentials).
+- **User type: Personal** — use Google's [Personal mode onboarding page](https://console.cloud.google.com/auth/overview/personal) while signed in as `grilledempire111@gmail.com`. Only the account that creates the project can authorize it, which is exactly your one sending mailbox. Personal mode needs **no OAuth app verification, no "unverified app" warning, and no 7-day refresh-token expiry** (unlike the older External/Testing setup).
+- **Application type: Web application** (your app is a web app, and Google's OAuth 2.0 Playground requires a Web application client when you supply your own credentials).
 - **Authorized redirect URIs** (needed once, to generate the refresh token in the Playground):
   - `https://developers.google.com/oauth2playground`
   - `https://developers.google.com/oauth2playground/redirectUrl`
-  - You do **not** need a redirect URI on `flameandgrillsmokehouse.com.au` for the current setup: the app sends with the stored refresh token and never redirects customers to Google. If you later add an in-admin "Connect Google" button, you would register that callback URL on your domain here.
-  - **Authorized JavaScript origins** are not needed (this is server-side only).
-- **Required scope:** `https://www.googleapis.com/auth/gmail.send` (send-only; no need for full mailbox access).
-- **Not needed:** a service account, domain-wide delegation, or an API key. A service account cannot send as a personal Gmail address without Google Workspace delegation.
-- **Sending mailbox:** the Google account you authorize during token generation. Use `orders@flameandgrillsmokehouse.com.au` if your domain is on Google Workspace (also set up SPF/DKIM/DMARC DNS records for the domain so mail reaches inbox), or your personal Gmail otherwise. The **From address** in the admin must be that exact mailbox or a verified "Send mail as" alias of it, or the Gmail API rejects the message.
+  - No redirect URI on `flameandgrillsmokehouse.com.au` is needed: the app never redirects customers to Google, it sends using the stored refresh token. **Authorized JavaScript origins** are not needed either (server-side only).
+- **Required scope:** `https://www.googleapis.com/auth/gmail.send` (send-only; no need to read mail).
+- **Not needed:** Google Workspace, domain email, service account, domain-wide delegation, or API key. A service account cannot send as a personal Gmail address without Workspace delegation.
+- **Personal mode is a one-time choice:** the project cannot be converted to External/Internal, and no other Google Account can authorize it. If you later send from a different mailbox (e.g. `orders@flameandgrillsmokehouse.com.au` on Workspace), create a separate Google Cloud project.
 
 ### Step-by-step setup
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project.
-2. **APIs & Services → Library → Gmail API → Enable.**
-3. **APIs & Services → OAuth consent screen:**
-   - App name: `Flame & Grill Smokehouse`; **Application home page:** `https://flameandgrillsmokehouse.com.au`.
-   - User type: **External** for a personal Gmail account, or **Internal** if `flameandgrillsmokehouse.com.au` is on Google Workspace.
-   - Add the sending mailbox (e.g. `orders@flameandgrillsmokehouse.com.au`) as a **Test user** while the app is in *Testing*.
-   - Add the scope `https://www.googleapis.com/auth/gmail.send` (or `.../auth/gmail.compose`, which also includes send).
-4. **APIs & Services → Credentials → Create Credentials → OAuth client ID:**
-   - Application type: **Web application**, name e.g. `Flame & Grill Smokehouse mail`.
-   - Under **Authorized redirect URIs**, add both Playground URLs listed above and save.
-   - Copy the **Client ID** and **Client secret**.
-5. **Generate the refresh token once** (using [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground)):
-   - Click the gear icon → **OAuth flow:** Server-side, **Access type:** Offline → check **Use your own OAuth credentials** → enter the Client ID and Client secret.
+1. Sign in to [Google Cloud Console](https://console.cloud.google.com/) as **`grilledempire111@gmail.com`** (use an incognito/private browser window if other Google accounts are signed in — Personal mode binds to whichever account creates the project).
+2. Open the [Personal mode onboarding page](https://console.cloud.google.com/auth/overview/personal):
+   - Select or create a Personal mode project.
+   - **Application type:** **Web application**, and add both Playground redirect URIs listed above.
+   - Accept the Terms of Service → **Continue**.
+   - In the *OAuth client created* dialog, copy the **Client ID** and **Client secret** (or download the JSON); the secret is not shown again.
+3. **APIs & Services → Library → Gmail API → Enable** (if onboarding did not enable it automatically).
+4. If Google asks for scopes (**Google Auth Platform → Data Access** or the OAuth consent screen), add `https://www.googleapis.com/auth/gmail.send`.
+5. **Generate the refresh token once** in [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground):
+   - Click the gear icon → **OAuth flow:** Server-side, **Access type:** Offline → check **Use your own OAuth credentials** → paste the Client ID and Client secret.
    - In Step 1, select **Gmail API v1 → `https://www.googleapis.com/auth/gmail.send`**, then **Authorize APIs**.
-   - Sign in as the **exact mailbox that will send the site's emails** and approve access (for an unverified app: *Advanced → Go to Flame & Grill Smokehouse (unsafe)*).
+   - Sign in as `grilledempire111@gmail.com` and approve access. (A `client_user_mismatch` error means you signed in with a different Google Account than the one that created the Personal mode project.)
    - In Step 2, click **Exchange authorization code for tokens** and copy the **Refresh token** (it starts with `1//...`).
-   - If the consent screen is *External* and still in **Testing**, refresh tokens expire after 7 days and the sending mailbox must be listed as a **Test user**. Publish the app (or use Workspace **Internal**) for a long-lived token.
 6. In **Admin → Email settings**, set:
    - **Mode:** `Google Gmail API (HTTPS - works on Render)`
-   - **From address:** `orders@flameandgrillsmokehouse.com.au` (the mailbox authorized in step 5)
+   - **From address:** `grilledempire111@gmail.com` (plain email address, no display name)
    - **Google OAuth client ID**, **Google OAuth client secret**, **Google OAuth refresh token**
    - Alternatively set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REFRESH_TOKEN` as Render environment variables; admin values take precedence over the env fallbacks. The **From address** is always taken from the admin row.
    - Secrets are write-only in the admin: leaving a secret box empty keeps the saved value.
 
-7. Place a test order (or request a password reset) and check the receiving inbox and Render logs.
+7. Place a test order (or request a password reset / OTP code) and check the receiving inbox and Render logs. If mail does not arrive, the Render logs show the exact Google OAuth / Gmail API error.
 
-On a VPS or paid plan that permits SMTP, switch the same admin setting to **SMTP server** and fill in the SMTP host/port/username/password.
+### Later, if you move to your own domain email
 
-Emails are sent directly with the request; no queue or scheduler is involved.
+Google Workspace is a paid subscription. Once you have `orders@flameandgrillsmokehouse.com.au`, create a **separate** Google Cloud project (Personal mode cannot be converted) and repeat the steps authorizing that mailbox, plus add SPF/DKIM/DMARC DNS records for the domain. On a VPS or paid plan that permits SMTP, you can instead switch **Admin → Email settings → Mode** to **SMTP server**.
+
+Emails are sent directly with the request; no queue, scheduler, or notification table is involved.
 
 ## Deploy steps
 
