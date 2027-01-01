@@ -97,6 +97,30 @@ Render blocks outbound SMTP ports (465/587), so this site sends through **Google
 
 7. Place a test order (or request a password reset / OTP code) and check the receiving inbox and Render logs. If mail does not arrive, the Render logs show the exact Google OAuth / Gmail API error.
 
+### Troubleshooting `Error 400: redirect_uri_mismatch`
+
+Google rejects the authorization when the `redirect_uri` sent by OAuth 2.0 Playground doesn't **exactly** match one of the client's registered *Authorized redirect URIs*.
+
+1. On the Google error page (or in the browser address bar), find `redirect_uri=...` and copy that exact URL — including scheme, path, and trailing slash.
+2. In Google Cloud Console → **Google Auth Platform → Clients** (or **APIs & Services → Credentials**), open the **Web application** client you are using and add that exact URL under **Authorized redirect URIs** → **Save**. Typically both of these are needed:
+   - `https://developers.google.com/oauth2playground`
+   - `https://developers.google.com/oauth2playground/redirectUrl`
+   - (Some older Playground links use `https://developers.google.com/oauthplayground/redirectUrl` — if the error page shows that, add it verbatim.)
+3. Wait a few minutes for Google to propagate the change, then retry authorization.
+   - **Where each URL goes:** *Authorized redirect URIs* accepts full URLs with a path (the two Playground URLs above). *Authorized JavaScript origins* accepts only an origin with **no path and no trailing slash** (e.g. `https://developers.google.com`) — putting `https://developers.google.com/oauth2playground` there triggers `"/ is not allowed"`. **Leave Authorized JavaScript origins empty**: this app is server-side and never calls Google from browser JavaScript.
+4. Also check:
+   - The Client ID and Client secret pasted into the Playground gear panel are from **that same client and project**.
+   - The client's application type is **Web application**, not Desktop app (Desktop app clients cannot register `developers.google.com` redirect URIs).
+   - You are signed in as `grilledempire111@gmail.com`, the account that created the Personal mode project.
+
+**Alternative that avoids redirect URIs completely:** create a **Desktop app** OAuth client in Personal mode (Google allows `http://localhost` callback URIs for Desktop app clients without registering them) and generate the refresh token locally:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\get_gmail_refresh_token.py --client-id "YOUR_CLIENT_ID" --client-secret "YOUR_CLIENT_SECRET"
+```
+
+The script opens your browser for consent, catches the callback on `http://localhost:8080/`, and prints `GOOGLE_REFRESH_TOKEN` to paste into **Admin → Email settings** (or Render env). Only Client ID, Client secret, and refresh token are needed by the site; it never uses the redirect URI after that one-time step.
+
 ### Later, if you move to your own domain email
 
 Google Workspace is a paid subscription. Once you have `orders@flameandgrillsmokehouse.com.au`, create a **separate** Google Cloud project (Personal mode cannot be converted) and repeat the steps authorizing that mailbox, plus add SPF/DKIM/DMARC DNS records for the domain. On a VPS or paid plan that permits SMTP, you can instead switch **Admin → Email settings → Mode** to **SMTP server**.

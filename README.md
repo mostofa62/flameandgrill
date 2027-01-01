@@ -82,7 +82,7 @@ To use the Gmail API you need an **OAuth 2.0 Client ID (Web application)**, its 
 3. Generate a refresh token once in the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) using your own client ID/secret, signing in as `grilledempire111@gmail.com`.
 4. Enter the client ID, client secret, refresh token, and `grilledempire111@gmail.com` as **From address** in **Admin -> Email settings**, set mode to **Google Gmail API**, and save.
 
-See `DEPLOYMENT_GUIDE.md` → **Email on Render (Gmail API)** for exact redirect URIs, step-by-step instructions, and how to switch to a domain/Workspace sender or SMTP later.
+See `DEPLOYMENT_GUIDE.md` → **Email on Render (Gmail API)** for exact redirect URIs, step-by-step instructions, fixing `redirect_uri_mismatch` (or generating the token locally via `scripts/get_gmail_refresh_token.py`), and how to switch to a domain/Workspace sender or SMTP later.
 
 Emails are sent directly when the related action happens: order confirmations (including sign-in email and claim/registration details), password reset links, and change-password OTP codes. There is no queue, scheduler, or notification table.
 
