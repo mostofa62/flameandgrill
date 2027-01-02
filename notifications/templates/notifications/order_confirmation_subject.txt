@@ -1,1 +1,0 @@
-{% autoescape off %}Order {{ order.reference }} confirmed · {{ site_name }}{% endautoescape %}

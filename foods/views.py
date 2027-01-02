@@ -5,14 +5,13 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from notifications.outbox import queue_order_confirmation
-from users.claims import claim_url
 from users.models import User
+from siteconfig.utils import get_site_settings
 
 from .cart import Cart
 from .forms import CartAddForm, CheckoutForm
 from .invoice import build_invoice_pdf, invoice_filename
-from .models import Category, Food, Order, OrderItem, SiteSetting
+from .models import Category, Food, Order, OrderItem
 from .pagination import paginate
 
 
@@ -55,11 +54,7 @@ def food_detail(request, slug):
     food = get_object_or_404(Food.objects.select_related("category"), slug=slug)
     form = CartAddForm(initial={"food": food.pk})
     related = Food.objects.filter(category=food.category, is_available=True).exclude(pk=food.pk)[:4]
-    return render(
-        request,
-        "foods/food_detail.html",
-        {"food": food, "form": form, "related": related},
-    )
+    return render(request, "foods/food_detail.html", {"food": food, "form": form, "related": related})
 
 
 @require_POST
@@ -98,7 +93,7 @@ def cart_clear(request):
 def cart_detail(request):
     cart = Cart(request)
     if not cart:
-        messages.info(request, "Your cart is empty — add something from the menu.")
+        messages.info(request, "Your cart is empty - add something from the menu.")
     return render(request, "foods/cart_detail.html", {"cart": cart})
 
 
@@ -127,11 +122,7 @@ def checkout(request):
         if request.user.is_authenticated:
             order.user = request.user
         else:
-            # The email address is the only thread back to a guest, so hold it: the account is
-            # made without a password, and the confirmation email offers the link to set one.
-            order.user = User.objects.provision(
-                order.email, full_name=order.full_name, phone=order.phone
-            )
+            order.user = User.objects.provision(order.email, full_name=order.full_name, phone=order.phone)
         order.status = Order.PENDING
         order.save()
         for line in cart.items:
@@ -143,15 +134,6 @@ def checkout(request):
                 unit_price=line["food"].price,
             )
         cart.clear()
-        queue_order_confirmation(
-            order,
-            order_url=request.build_absolute_uri(order.get_absolute_url()),
-            claim_url=(
-                claim_url(order.user, request)
-                if order.user is not None and order.user.is_provisional
-                else ""
-            ),
-        )
         if order.is_delivery:
             detail = f"We will call {order.phone} before the rider leaves."
         elif order.fulfillment_method == Order.TAKEAWAY:
@@ -170,11 +152,7 @@ def order_detail(request, reference):
 
 
 def order_invoice(request, reference):
-    """The same order as a PDF the customer can keep and print whenever they like.
-
-    Reachable with the reference, like the order page itself, so a guest who never signed in still
-    gets the document the confirmation email pointed them at.
-    """
+    """The same order as a PDF the customer can keep and print whenever they like."""
     order = get_object_or_404(Order.objects.prefetch_related("items__food"), reference=reference)
     response = HttpResponse(build_invoice_pdf(order), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{invoice_filename(order)}"'
@@ -185,7 +163,7 @@ def order_invoice(request, reference):
 def my_orders(request):
     """This account's order history: searchable, newest first, one signed cursor at a time."""
     search = request.GET.get("q", "").strip()
-    setting = SiteSetting.get_solo()
+    setting = get_site_settings()
     sizes = setting.page_sizes
     per_page = request.GET.get("per")
     if per_page not in [str(size) for size in sizes]:

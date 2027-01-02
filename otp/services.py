@@ -1,21 +1,14 @@
-"""The emailed code that stands in for the old password on the storefront.
+"""Helpers for storefront password-change OTP."""
 
-Two calls, both asked by the change-password page: send one, and take one back. The numbers that
-control them (length, expiry, waiting time, tries) live in the ``OtpSetting`` row the admin edits,
-read at the moment they matter so a change takes effect without a restart.
-"""
+from django.core.mail import EmailMultiAlternatives
+from django.template.loader import render_to_string
 
-from notifications.outbox import queue_otp_code
+from siteconfig.utils import get_site_settings
 
 from .models import OtpChallenge, OtpSetting
 
 
 def send_change_password_code(user):
-    """Email a code, or say why this account cannot have one right now.
-
-    Returns ``(state, seconds)``; the page does the wording, because "ask again in 40 seconds"
-    and "no codes left today" belong in a template rather than here.
-    """
     setting = OtpSetting.get_solo()
     if not setting.enabled:
         return "disabled", 0
@@ -25,16 +18,21 @@ def send_change_password_code(user):
     if OtpChallenge.sends_in_window(user) >= setting.max_sends_per_day:
         return "spent", 0
     challenge, code = OtpChallenge.issue(user, setting)
-    queue_otp_code(user.email, code, setting.expires_minutes, name=user.get_short_name())
+    context = {
+        "site_name": get_site_settings().site_name,
+        "recipient": user.email,
+        "name": user.get_short_name(),
+        "code": code,
+        "expires_minutes": setting.expires_minutes,
+    }
+    subject = "".join(render_to_string("otp/code_subject.txt", context).splitlines()).strip()
+    body = render_to_string("otp/code.txt", context)
+    message = EmailMultiAlternatives(subject=subject, body=body, to=[user.email])
+    message.send(fail_silently=False)
     return "sent", challenge.seconds_left()
 
 
 def check_change_password_code(user, code):
-    """Match the digits a form was given against the live code.
-
-    Returns "" when they will do, otherwise the sentence to show. An exhausted or out-of-date
-    code is closed here so it stops counting as a live one.
-    """
     setting = OtpSetting.get_solo()
     if not setting.enabled:
         return ""

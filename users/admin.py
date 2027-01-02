@@ -1,16 +1,19 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.models import Group
 from django.db.models import Count
-from solo.admin import SingletonModelAdmin
+from django.urls import path, reverse
+from django.utils.html import format_html
 
-from .forms import RegisterForm, UserChangeForm
-from .models import Customer, CustomerManager, OtpChallenge, OtpSetting, User
+from .admin_actions import delete_user, toggle_user_active
+from .forms import UserChangeForm, UserCreateForm
+from .models import Customer, CustomerManager, User
 
 
 @admin.register(User)
 class CustomUserAdmin(BaseUserAdmin):
     form = UserChangeForm
-    add_form = RegisterForm
+    add_form = UserCreateForm
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Personal", {"fields": ("full_name", "phone")}),
@@ -21,26 +24,39 @@ class CustomUserAdmin(BaseUserAdmin):
         ("Important dates", {"fields": ("last_login", "date_joined")}),
     )
     add_fieldsets = (
-        (None, {"classes": ("wide",), "fields": ("full_name", "email", "phone", "password1", "password2")}),
+        (
+            None,
+            {
+                "classes": ("wide",),
+                "fields": ("full_name", "email", "phone", "password1", "password2", "account_role", "is_staff", "is_active"),
+            },
+        ),
     )
-    list_display = ("email", "full_name", "phone", "is_staff", "is_superuser")
+    list_display = ("email", "full_name", "phone", "is_staff", "is_superuser", "is_active")
     list_filter = ("is_staff", "is_superuser", "is_active", "groups")
     search_fields = ("email", "full_name", "phone")
     ordering = ("email",)
     filter_horizontal = ("groups", "user_permissions")
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        role = form.cleaned_data.get("account_role")
+        if role:
+            group_name = "customer manager" if role == "manager" else "customer"
+            group, _ = Group.objects.get_or_create(name=group_name)
+            obj.groups.add(group)
+            if role == "manager":
+                obj.is_staff = True
+                obj.save(update_fields=["is_staff"])
+
 
 class GroupListAdmin(admin.ModelAdmin):
-    """One group, one menu entry: the list is the same accounts, filtered by membership.
+    """List users in a role with row actions (no password/hash shown)."""
 
-    These pages are lists only. Adding or editing an account belongs to the Users entry,
-    and the field list deliberately leaves ``password`` out — a read-only page would
-    otherwise print the hash for anyone who can view the list.
-    """
-
-    fields = ("email", "full_name", "phone", "is_staff", "is_active", "groups",
-              "date_joined", "last_login")
-    list_display = ("email", "full_name", "phone", "order_count", "date_joined")
+    role = ""
+    fields = ("email", "full_name", "phone", "is_staff", "is_active", "date_joined", "last_login")
+    readonly_fields = ("date_joined", "last_login")
+    list_display = ("email", "full_name", "phone", "order_count", "is_active", "row_actions", "date_joined")
     search_fields = ("email", "full_name", "phone")
     list_filter = ("is_active",)
     ordering = ("email",)
@@ -54,14 +70,66 @@ class GroupListAdmin(admin.ModelAdmin):
             .distinct()
         )
 
+    def get_urls(self):
+        urls = super().get_urls()
+        custom = [
+            path(
+                "<int:pk>/toggle-active/",
+                self.admin_site.admin_view(self.toggle_active_view),
+                name=f"users_{self.role}_toggle_active",
+            ),
+            path(
+                "<int:pk>/delete-user/",
+                self.admin_site.admin_view(self.delete_user_view),
+                name=f"users_{self.role}_delete_user",
+            ),
+        ]
+        return custom + urls
+
+    def toggle_active_view(self, request, pk):
+        return toggle_user_active(request, pk, self.role)
+
+    def delete_user_view(self, request, pk):
+        return delete_user(request, pk, self.role)
+
     @admin.display(description="Orders", ordering="order_count")
     def order_count(self, obj):
         return obj.order_count
 
-    def has_add_permission(self, request):
-        return False
+    @admin.display(description="Actions")
+    def row_actions(self, obj):
+        toggle_url = reverse(f"admin:users_{self.role}_toggle_active", args=[obj.pk])
+        delete_url = reverse(f"admin:users_{self.role}_delete_user", args=[obj.pk])
+        toggle_label = "Suspend" if obj.is_active else "Activate"
+        return format_html(
+            '<form method="post" action="{}" style="display:inline;margin-right:6px;">'
+            '<input type="hidden" name="csrfmiddlewaretoken" value="{}">'
+            '<button type="submit" class="button">{}</button></form>'
+            '<form method="post" action="{}" style="display:inline;" onsubmit="return confirm(\'Delete this user? This cannot be undone.\');">'
+            '<input type="hidden" name="csrfmiddlewaretoken" value="{}">'
+            '<button type="submit" class="button">Delete</button></form>',
+            toggle_url,
+            self._csrf_token(),
+            toggle_label,
+            delete_url,
+            self._csrf_token(),
+        )
 
-    def has_change_permission(self, request, obj=None):
+    def _csrf_token(self):
+        # csrf token injected in changelist via template tag is not available here; use cookie-less
+        # forms with session csrf by rendering token from request in list display via get_list_display?
+        # Simpler: output buttons that post to endpoints where CsrfViewMiddleware validates cookie+header not needed for standard form.
+        # We'll include token via request stored on admin instance.
+        return getattr(self, "_request_csrf", "")
+
+    def changelist_view(self, request, extra_context=None):
+        from django.middleware.csrf import get_token
+
+        self._request_csrf = get_token(request)
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def has_add_permission(self, request):
+        # Create users from the main Users add form so role/group can be chosen there.
         return False
 
     def has_delete_permission(self, request, obj=None):
@@ -70,57 +138,9 @@ class GroupListAdmin(admin.ModelAdmin):
 
 @admin.register(Customer)
 class CustomerAdmin(GroupListAdmin):
-    """Every shopper who signed up on the storefront; menu managers may read this list."""
+    role = "customer"
 
 
 @admin.register(CustomerManager)
 class CustomerManagerAdmin(GroupListAdmin):
-    """The staff accounts allowed to edit the menu."""
-
-
-@admin.register(OtpSetting)
-class OtpSettingAdmin(SingletonModelAdmin):
-    """Whether a customer has to show an emailed code, and how strict asking for one is.
-
-    Only the storefront reads this. Setting a password on an account from the Users list stays
-    the plain admin form, and so does a staff member changing their own from the admin header.
-    """
-
-    fieldsets = (
-        ("Switch", {"fields": ("enabled",)}),
-        ("The code", {"fields": ("code_length", "expires_minutes", "max_verify_attempts")}),
-        ("Asking again", {"fields": ("resend_seconds", "max_sends_per_day")}),
-    )
-
-
-@admin.register(OtpChallenge)
-class OtpChallengeAdmin(admin.ModelAdmin):
-    """The trail behind the codes: who asked, how many wrong entries are left, where it stands.
-
-    Read-only on purpose. What is stored is a hash, so nothing here can hand out a working code;
-    with the email mode on Console the digits show up in the application log instead.
-    """
-
-    list_display = ("user", "purpose", "created_at", "expires_at", "verify_attempts", "code_state", "consumed_at")
-    list_filter = ("purpose",)
-    search_fields = ("user__email",)
-    date_hierarchy = "created_at"
-    readonly_fields = (
-        "user",
-        "purpose",
-        "code_hash",
-        "expires_at",
-        "verify_attempts",
-        "consumed_at",
-        "created_at",
-    )
-
-    @admin.display(description="State", ordering="consumed_at")
-    def code_state(self, obj):
-        return obj.state()
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
+    role = "manager"

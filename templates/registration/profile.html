@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% block title %}Your profile Â· {{ site_settings.site_name }}{% endblock %}
+{% block title %}Your profile – {{ site_settings.site_name }}{% endblock %}
 
 {% block content %}
 <section class="page-head order-page-head">
   <div>
     <h1>Your profile</h1>
-    <p>The details checkout fills in for you, and the address order emails go to.</p>
+    <p>The details checkout fills in for you.</p>
   </div>
   <a class="button button-ghost" href="{% url 'foods:my_orders' %}">My orders</a>
 </section>
@@ -34,13 +34,11 @@
       <h2>Password</h2>
       {% if otp.enabled %}
         <p class="muted">
-          Choosing a new password needs a code we email to {{ user.email }} - the old password is
-          never asked for. This device stays signed in and every other one is asked again.
+          Choosing a new password needs a code we email to {{ user.email }}. This device stays signed in and every other one is asked again.
         </p>
       {% else %}
         <p class="muted">
-          Choosing a new password leaves this device signed in and asks every other one to sign in
-          again.
+          Choosing a new password leaves this device signed in and asks every other one to sign in again.
         </p>
       {% endif %}
       <a class="button button-primary" href="{% url 'accounts:password_change' %}">Change password</a>
@@ -61,10 +59,6 @@
       <dt>Last visit</dt>
       <dd>{{ user.last_login|date:"d M Y, H:i"|default:"Just now" }}</dd>
     </dl>
-    <p class="summary-note">
-      Cannot remember it? <a href="{% url 'accounts:password_reset' %}">Send a reset link</a> to
-      {{ user.email }} instead.
-    </p>
   </aside>
 </div>
 {% endblock %}

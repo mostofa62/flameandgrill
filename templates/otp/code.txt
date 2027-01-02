@@ -1,0 +1,7 @@
+Hi {{ name|default:"there" }},
+
+Your {{ site_name }} password change code is: {{ code }}
+
+It expires in {{ expires_minutes }} minute{{ expires_minutes|pluralize }}.
+
+If you did not ask for this, you can ignore this message.

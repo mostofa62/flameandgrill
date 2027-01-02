@@ -1,17 +1,15 @@
 from django import forms
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.forms import AuthenticationForm
-from django.contrib.auth.forms import PasswordResetForm
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 from django.contrib.auth.forms import UserCreationForm
 from django.core.exceptions import ValidationError
-from django.template.loader import render_to_string
 
-from notifications.outbox import queue_password_reset
+from otp.models import OtpSetting
+from otp.services import check_change_password_code
 
-from .models import OtpSetting, User
-from .otp import check_change_password_code
+from .models import User
 from .phones import PhoneRuleMixin, current_rule
 
 TEXT_INPUT = forms.TextInput(attrs={"class": "input"})
@@ -43,8 +41,42 @@ class AdminSignInForm(AdminAuthenticationForm):
         field.widget.attrs["placeholder"] = sign_in_placeholder()
 
 
+class UserCreateForm(PhoneRuleMixin, UserCreationForm):
+    """Admin/staff user creation form with role selection."""
+
+    ROLE_CHOICES = (
+        ("", "No role (plain user)"),
+        ("customer", "Customer"),
+        ("manager", "Customer manager"),
+    )
+    account_role = forms.ChoiceField(choices=ROLE_CHOICES, required=False, label="Role / group")
+
+    class Meta:
+        model = User
+        fields = ("full_name", "email", "phone", "is_staff", "is_active")
+        widgets = {
+            "full_name": TEXT_INPUT,
+            "email": forms.EmailInput(attrs={"class": "input", "placeholder": "you@example.com"}),
+            "phone": forms.TextInput(attrs={"class": "input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, placeholder in (
+            ("password1", "Choose a password"),
+            ("password2", "Type it again"),
+        ):
+            self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("account_role") == "manager":
+            cleaned["is_staff"] = True
+        return cleaned
+
+
 class RegisterForm(PhoneRuleMixin, UserCreationForm):
-    """Sign-up is email-only: the address is the identity, and it has to be free to use."""
+    """Public storefront sign-up form."""
 
     class Meta:
         model = User
@@ -57,8 +89,6 @@ class RegisterForm(PhoneRuleMixin, UserCreationForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # The password boxes come from UserCreationForm, so they are styled here rather than
-        # declared - declaring them would move them above the name fields.
         for name, placeholder in (
             ("password1", "Choose a password"),
             ("password2", "Type it again"),
@@ -67,9 +97,6 @@ class RegisterForm(PhoneRuleMixin, UserCreationForm):
         self.claiming = None
 
     def clean_email(self):
-        # Django's own uniqueness check would answer "this address exists" to a shopper whose
-        # guest order already put it on file. Whether that is a wall or a door depends on what
-        # is standing behind it: a real account, or the one the order left waiting.
         email = (self.cleaned_data.get("email") or "").strip().lower()
         existing = User.objects.filter(email=email).first() if email else None
         if existing is None or existing.is_provisional:
@@ -83,26 +110,16 @@ class RegisterForm(PhoneRuleMixin, UserCreationForm):
     def clean(self):
         cleaned = super().clean()
         if self.claiming is not None and not self.errors:
-            # Saving over the guest row instead of adding a second one is what keeps the orders
-            # already placed under this address visible to the person who is claiming it.
             self.instance = self.claiming
         return cleaned
 
 
 class UserChangeForm(BaseUserChangeForm):
-    """Admin form for the email-only user: the password stays read-only there."""
-
     class Meta(BaseUserChangeForm.Meta):
         model = User
 
 
 class ProfileForm(PhoneRuleMixin, forms.ModelForm):
-    """What a customer changes about themselves: name, sign-in address and phone.
-
-    The same three fields sign-up asks for, so nothing new is learned here about what an
-    account is made of.
-    """
-
     class Meta:
         model = User
         fields = ("full_name", "email", "phone")
@@ -114,12 +131,9 @@ class ProfileForm(PhoneRuleMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["email"].help_text = "This is what you sign in with, and where order emails go."
+        self.fields["email"].help_text = "This is what you sign in with."
 
     def clean_email(self):
-        # This address is the login name, so it has to stay free - checked case-insensitively,
-        # because User.save lowercases it and two people typing the same address differently
-        # would otherwise both get in. Saving over yourself is not a clash.
         email = (self.cleaned_data.get("email") or "").strip().lower()
         taken = User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).first()
         if taken is not None:
@@ -130,65 +144,8 @@ class ProfileForm(PhoneRuleMixin, forms.ModelForm):
         return email
 
 
-class PasswordResetRequestForm(PasswordResetForm):
-    """Django's reset form ignores accounts with no password yet - ours are exactly those.
-
-    A guest order creates the account before anyone has a password, so being unable to find it
-    would leave the shopper with no way in except the original email.
-    """
-
-    email = forms.EmailField(
-        label="Email address",
-        max_length=254,
-        widget=forms.EmailInput(
-            attrs={"class": "input", "autocomplete": "email", "placeholder": "you@example.com"}
-        ),
-    )
-
-    def get_users(self, email):
-        wanted = (email or "").strip().casefold()
-        field = User.get_email_field_name()
-        candidates = User._default_manager.filter(**{f"{field}__iexact": email, "is_active": True})
-        return [user for user in candidates if getattr(user, field).casefold() == wanted]
-
-    def send_mail(
-        self,
-        subject_template_name,
-        email_template_name,
-        context,
-        from_email,
-        to_email,
-        html_email_template_name=None,
-    ):
-        # Django's version posts the message before the response is rendered, which leaves no
-        # trace in the ledger and nothing in the application log. The templates still decide
-        # what the customer reads; from here the row and the queue handle the delivery, and a failed send
-        # is retried by the scheduled sweep like every other notification. The row holds one
-        # text body, so an html_email_template_name would have nowhere to go - no view here sets it.
-        subject = "".join(render_to_string(subject_template_name, context).splitlines()).strip()
-        body = render_to_string(email_template_name, context)
-        queue_password_reset(to_email, subject, body)
-
-
-class SetNewPasswordForm(SetPasswordForm):
-    """The claim-your-account step, styled like the rest of the storefront."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        for name, placeholder in (
-            ("new_password1", "Choose a password"),
-            ("new_password2", "Type it again"),
-        ):
-            self.fields[name].widget.attrs.update(PASSWORD_INPUT | {"placeholder": placeholder})
-
-
 class SetupSuperUserForm(PhoneRuleMixin, UserCreationForm):
-    """One-time form used only before any superuser exists.
-
-    Render's free plan has no shell, so the first admin account can be created from the
-    browser when the database has no superuser yet. The view refuses this form once a
-    superuser exists.
-    """
+    """One-time form used only before any superuser exists."""
 
     class Meta:
         model = User
@@ -218,12 +175,7 @@ class SetupSuperUserForm(PhoneRuleMixin, UserCreationForm):
 
 
 class StorefrontPasswordChangeForm(SetPasswordForm):
-    """The new password, plus the code the email carried whenever the site asks for one.
-
-    Deliberately not ``PasswordChangeForm``: the code is what replaced the old password, so
-    asking for that too would undo the point. ``SetPasswordForm`` still brings the validators
-    and the check that the two new entries match.
-    """
+    """Set a new password, optionally requiring an emailed OTP code."""
 
     def __init__(self, user, *args, require_code=True, **kwargs):
         self.require_code = require_code
@@ -253,10 +205,6 @@ class StorefrontPasswordChangeForm(SetPasswordForm):
     def clean(self):
         cleaned = super().clean()
         code = (cleaned.get("code") or "").strip()
-        # A code is only worth checking once the new passwords are usable: they are validated on
-        # the confirmation field, a code works exactly once, and a mistyped password should not
-        # burn either an attempt or the code itself. An empty box is the field's own required
-        # error and costs nothing either.
         passwords_ok = not (self.has_error("new_password1") or self.has_error("new_password2"))
         if self.require_code and code and passwords_ok:
             message = check_change_password_code(self.user, code)

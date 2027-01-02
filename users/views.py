@@ -7,12 +7,13 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from foods.models import Order, SiteSetting
+from foods.models import Order
+from otp.models import OtpChallenge, OtpSetting
+from otp.services import send_change_password_code
+from siteconfig.utils import get_site_settings
 
 from .forms import ProfileForm, RegisterForm, SetupSuperUserForm, StorefrontPasswordChangeForm
 from .groups import make_customer
-from .models import OtpChallenge, OtpSetting
-from .otp import send_change_password_code
 
 
 def register(request):
@@ -23,9 +24,7 @@ def register(request):
         user = form.save()
         make_customer(user)
         login(request, user)
-        messages.success(
-            request, f"Welcome to {SiteSetting.get_solo().site_name}, {user.get_short_name()}!"
-        )
+        messages.success(request, f"Welcome to {get_site_settings().site_name}, {user.get_short_name()}!")
         return redirect("foods:home")
     return render(request, "registration/register.html", {"form": form})
 
@@ -33,11 +32,7 @@ def register(request):
 @never_cache
 @require_http_methods(["GET", "POST"])
 def setup_admin(request):
-    """Create the first superuser from the browser when no shell is available.
-
-    This only works before any superuser exists. Once one exists, the page locks.
-    If ADMIN_SETUP_TOKEN is set, the request must include the same token.
-    """
+    """Create the first superuser from the browser when no shell is available."""
     User = get_user_model()
     if User.objects.filter(is_superuser=True).exists():
         messages.info(request, "An admin account already exists. Sign in instead.")
@@ -86,21 +81,13 @@ def profile(request):
     return render(
         request,
         "registration/profile.html",
-        {
-            "form": form,
-            "order_count": Order.objects.filter(user=request.user).count(),
-            "otp": OtpSetting.get_solo(),
-        },
+        {"form": form, "order_count": Order.objects.filter(user=request.user).count(), "otp": OtpSetting.get_solo()},
     )
 
 
 @login_required
 def password_change(request):
-    """Choose a new password, proved by the code in the customer's mailbox instead of the old one.
-
-    Three things can come back from this page: a request for a code, a submission of one with the
-    new password, or - when the site has the switch off - just the new password.
-    """
+    """Choose a new password, optionally proved by an emailed OTP code."""
     setting = OtpSetting.get_solo()
     if request.method == "POST" and request.POST.get("action") == "send":
         state, seconds = send_change_password_code(request.user)
@@ -108,28 +95,19 @@ def password_change(request):
             minutes = setting.expires_minutes
             messages.success(
                 request,
-                f"A code is on its way to {request.user.email}. It works for "
-                f"{minutes} minute{'' if minutes == 1 else 's'} and can be used once.",
+                f"A code is on its way to {request.user.email}. It works for {minutes} minute{'' if minutes == 1 else 's'} and can be used once.",
             )
         elif state == "cooling":
-            messages.warning(
-                request,
-                f"You just asked for one. Another can go out in {seconds} "
-                f"second{'' if seconds == 1 else 's'}.",
-            )
+            messages.warning(request, f"You just asked for one. Another can go out in {seconds} second{'' if seconds == 1 else 's'}.")
         elif state == "spent":
             messages.error(request, "This account has had its codes for today. Try again tomorrow.")
         else:
             messages.info(request, "The site is not asking for emailed codes right now.")
         return redirect("accounts:password_change")
 
-    form = StorefrontPasswordChangeForm(
-        request.user, request.POST or None, require_code=setting.enabled
-    )
+    form = StorefrontPasswordChangeForm(request.user, request.POST or None, require_code=setting.enabled)
     if request.method == "POST" and form.is_valid():
         form.save()
-        # This browser keeps working; the other sessions of the account are flushed when the
-        # password moves, which is the trade for not asking for the old one.
         update_session_auth_hash(request, form.user)
         messages.success(request, "Password changed.")
         return redirect("accounts:password_change_done")
@@ -145,8 +123,6 @@ def password_change(request):
             "otp": setting,
             "code_is_live": live,
             "code_seconds_left": seconds_left,
-            # The same number the ticker will show, already as 4:58, so the page reads right
-            # before the script has run.
             "code_left_text": f"{seconds_left // 60}:{seconds_left % 60:02d}",
             "code_window": challenge.window_seconds() if live else 0,
             "resend_in": OtpChallenge.resend_in(request.user, setting) if setting.enabled else 0,

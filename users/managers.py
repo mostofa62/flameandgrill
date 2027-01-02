@@ -1,9 +1,9 @@
+"""Email is the only account identifier; there is no username."""
+
 from django.contrib.auth.models import BaseUserManager
 
 
 class UserManager(BaseUserManager):
-    """Email is the only account identifier; there is no username."""
-
     use_in_migrations = True
 
     def create_user(self, email, password=None, **extra):
@@ -24,12 +24,7 @@ class UserManager(BaseUserManager):
         return self.get(email__iexact=email)
 
     def provision(self, email, full_name="", phone=""):
-        """The account a guest order leaves behind: it owns those orders but has no password.
-
-        An unusable password is what makes it safe - nobody can sign in with it, so the
-        address is held for the shopper, who claims it by setting a password from the link in
-        their confirmation email. Returns None when there is no address to hold.
-        """
+        """The account a guest order leaves behind: it owns those orders but has no password."""
         email = self._email(email) if email else ""
         if not email:
             return None
@@ -39,8 +34,6 @@ class UserManager(BaseUserManager):
         user = self.model(email=email, full_name=full_name, phone=phone)
         user.set_unusable_password()
         user.save(using=self._db)
-        # Imported here because this module is loaded while the app registry is still being
-        # built, and Group is a model.
         from .groups import make_customer
 
         make_customer(user)

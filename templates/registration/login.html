@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Sign in · {{ site_settings.site_name }}{% endblock %}
+{% block title %}Sign in � {{ site_settings.site_name }}{% endblock %}
 
 {% block content %}
 <div class="auth-card">
   <h1>Sign in</h1>
-  <p class="muted">Optional — you can order as a guest.</p>
+  <p class="muted">Use the email address and password on your account.</p>
   <form method="post" action="{% url 'accounts:login' %}">
     {% csrf_token %}
+    {% if form.non_field_errors %}<div class="field-errors">{{ form.non_field_errors }}</div>{% endif %}
     {% for field in form %}
       <div class="field">
         <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -15,16 +16,9 @@
         {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
       </div>
     {% endfor %}
-    {% if form.non_field_errors %}
-      <ul class="field-errors">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>
-    {% endif %}
-    <input type="hidden" name="next" value="{{ next }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <button type="submit" class="button button-primary button-block">Sign in</button>
   </form>
-  <p class="auth-alt">Forgotten it? <a href="{% url 'accounts:password_reset' %}">Request a new password</a></p>
-  <p class="auth-alt">New here? <a href="{% url 'accounts:register' %}">Create an account</a></p>
-  {% if setup_link_visible %}
-    <p class="auth-alt"><strong>First deploy?</strong> <a href="{% url 'accounts:setup_admin' %}">Create the first admin account</a></p>
-  {% endif %}
+  <p class="auth-alt">No account yet? <a href="{% url 'accounts:register' %}">Create one</a></p>
 </div>
 {% endblock %}

@@ -1,24 +1,8 @@
 from django.contrib import admin
 from django.templatetags.static import static
 from django.utils.html import format_html
-from solo.admin import SingletonModelAdmin
 
-from .models import Category, Food, Order, OrderItem, SiteSetting
-
-
-@admin.register(SiteSetting)
-class SiteSettingAdmin(SingletonModelAdmin):
-    fieldsets = (
-        ("Branding", {"fields": ("site_name", "tagline", "opening_hours")}),
-        ("Pricing", {"fields": ("currency",)}),
-        (
-            "Order history page",
-            {
-                "fields": ("order_page_sizes", "order_page_default_size"),
-                "description": "The batch sizes the customer can choose on their My orders page.",
-            },
-        ),
-    )
+from .models import Category, Food, Order, OrderItem
 
 
 class OrderItemInline(admin.TabularInline):
@@ -50,8 +34,6 @@ class FoodAdmin(admin.ModelAdmin):
 
     @admin.display(description="Photo")
     def thumb(self, obj):
-        # A dish with no photo still needs a row that reads as "missing picture" rather than
-        # an empty cell, so the logo fills in and the placeholder class styles it apart.
         src = obj.thumbnail_url or static("images/logo.svg")
         css = "dish-thumb" if obj.thumbnail_url else "dish-thumb dish-thumb-placeholder"
         return format_html('<img src="{}" alt="" class="{}">', src, css)

@@ -4,100 +4,10 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
-from solo.models import SingletonModel
-
-
-class SiteSetting(SingletonModel):
-    """One-row site configuration edited from the admin: name, tagline, currency and the
-    batch sizes the customer can pick on the My orders page."""
-
-    BDT = "BDT"
-    AUD = "AUD"
-    CURRENCY_SYMBOLS = {BDT: "৳", AUD: "$"}
-    CURRENCY_CHOICES = [(BDT, "Bangladeshi taka (৳)"), (AUD, "Australian dollar ($)")]
-
-    # A dropped column is one more import than this file needs, and a customer's history is a
-    # lookup by user - so the only ceiling worth stating is on the page size itself.
-    MAX_PAGE_SIZE = 200
-
-    site_name = models.CharField(max_length=120, default="Flame & Grill Smokehouse")
-    tagline = models.CharField(
-        max_length=200,
-        default="Charcoal-grilled favourites, delivered while they're still sizzling.",
-    )
-    opening_hours = models.CharField(max_length=120, default="11:00 – 23:00 daily")
-    currency = models.CharField(
-        max_length=3,
-        choices=CURRENCY_CHOICES,
-        default=BDT,
-        help_text="Sets the price symbol and which country's mobile numbers the storefront accepts.",
-    )
-    order_page_sizes = models.CharField(
-        max_length=40,
-        default="10, 25, 50",
-        verbose_name="orders per page",
-        help_text="The choices offered on the My orders page, comma-separated: 10, 25, 50.",
-    )
-    order_page_default_size = models.PositiveIntegerField(
-        default=10,
-        verbose_name="default orders per page",
-        help_text="What a fresh My orders page shows. Has to be one of the choices above.",
-    )
-
-    class Meta:
-        verbose_name = "site setting"
-        verbose_name_plural = "site settings"
-
-    def __str__(self):
-        return self.site_name
-
-    @property
-    def currency_symbol(self):
-        return self.CURRENCY_SYMBOLS.get(self.currency, self.CURRENCY_SYMBOLS[self.BDT])
-
-    def parsed_page_sizes(self):
-        """The typed list as clean integers: sorted, deduped, nothing silly left in it.
-
-        Spaces, a stray comma, `25 10` typed in the wrong order or a `999999` are all things a
-        person editing one text box will do, and none of them should reach the storefront.
-        """
-        sizes = []
-        for part in self.order_page_sizes.replace(";", ",").split(","):
-            try:
-                size = int(part)
-            except ValueError:
-                continue
-            if 1 <= size <= self.MAX_PAGE_SIZE and size not in sizes:
-                sizes.append(size)
-        return sorted(sizes)
-
-    @property
-    def page_sizes(self):
-        # An emptied box still has to leave the page with a dropdown, so fall back rather than 500.
-        return self.parsed_page_sizes() or [10]
-
-    @property
-    def default_page_size(self):
-        sizes = self.page_sizes
-        return self.order_page_default_size if self.order_page_default_size in sizes else sizes[0]
-
-    def clean(self):
-        errors = {}
-        sizes = self.parsed_page_sizes()
-        if not sizes:
-            errors["order_page_sizes"] = "List at least one batch size, for example: 10, 25, 50."
-        elif self.order_page_default_size not in sizes:
-            errors["order_page_default_size"] = "Use one of the choices above: " + ", ".join(
-                str(size) for size in sizes
-            ) + "."
-        if errors:
-            raise ValidationError(errors)
-
 
 
 class Category(models.Model):
@@ -177,12 +87,12 @@ class Food(models.Model):
 
     @property
     def card_image_url(self):
-        """Menu-card copy (800px) — phone photos are far bigger than a card needs."""
+        """Menu-card copy (800px)."""
         return self._transformed_image_url(width=800)
 
     @property
     def detail_image_url(self):
-        """Dish-page copy (1600px) — large enough to fill the page, not the original."""
+        """Dish-page copy (1600px)."""
         return self._transformed_image_url(width=1600)
 
 
@@ -211,11 +121,8 @@ class Order(models.Model):
         (DINE_IN, "Dine-in"),
     ]
     CASH = "cash"
-    PAYMENT_CHOICES = [
-        (CASH, "Cash"),
-    ]
+    PAYMENT_CHOICES = [(CASH, "Cash")]
 
-    # What the customer is shown as the steps of their order; a cancelled order never gets here.
     PROGRESS_STEPS = [
         (PENDING, "Order placed"),
         (CONFIRMED, "Kitchen confirmed"),
@@ -235,9 +142,7 @@ class Order(models.Model):
     full_name = models.CharField(max_length=120)
     email = models.EmailField("email address", max_length=254, blank=True)
     phone = models.CharField(max_length=30)
-    fulfillment_method = models.CharField(
-        max_length=10, choices=METHOD_CHOICES, default=DELIVERY
-    )
+    fulfillment_method = models.CharField(max_length=10, choices=METHOD_CHOICES, default=DELIVERY)
     arrival_minutes = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -245,9 +150,7 @@ class Order(models.Model):
         help_text="How soon you are coming for takeaway or a table.",
     )
     address = models.TextField(blank=True)
-    payment_method = models.CharField(
-        max_length=10, choices=PAYMENT_CHOICES, default=CASH
-    )
+    payment_method = models.CharField(max_length=10, choices=PAYMENT_CHOICES, default=CASH)
     note = models.TextField(blank=True, verbose_name="Notes for the kitchen")
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=PENDING)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -18,7 +18,7 @@
     </a>
 
     <form class="search-form" action="{% url 'foods:home' %}" method="get">
-      <input type="search" name="q" value="{{ search|default:'' }}" placeholder="Search dishesâ€¦" aria-label="Search dishes">
+      <input type="search" name="q" value="{{ search|default:'' }}" placeholder="Search dishes…" aria-label="Search dishes">
       <button type="submit">Search</button>
     </form>
 
@@ -65,7 +65,18 @@
   <div class="container footer-inner">
     <img src="{% static 'images/logo.svg' %}" alt="" class="footer-logo">
     <p>{{ site_settings.tagline }}</p>
-    <p class="fineprint">Hours: {{ site_settings.opening_hours }} Â· Cash on delivery and card at door.</p>
+    {% if site_settings.opening_hours_summary %}
+      <p class="fineprint">Hours: {{ site_settings.opening_hours_summary }}</p>
+    {% endif %}
+    {% if site_settings.footer_markup %}
+      <div class="footer-markup">{{ site_settings.footer_markup|safe }}</div>
+    {% else %}
+      <p class="fineprint">
+        {% if site_settings.contact_phone %}Phone: {{ site_settings.contact_phone }}{% endif %}
+        {% if site_settings.contact_email %}{% if site_settings.contact_phone %} · {% endif %}Email: {{ site_settings.contact_email }}{% endif %}
+        {% if site_settings.address %}{% if site_settings.contact_phone or site_settings.contact_email %} · {% endif %}{{ site_settings.address }}{% endif %}
+      </p>
+    {% endif %}
   </div>
 </footer>
 {% block scripts %}{% endblock %}

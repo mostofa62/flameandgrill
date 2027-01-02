@@ -1,18 +1,9 @@
 """Django settings for the flame_grill project (Flame & Grill food ordering site)."""
 
-import warnings
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
-
-# Django-Q 1.3.9 still imports pkg_resources. requirements.txt pins the last setuptools
-# release that ships it, so the deprecation notice is expected noise on every start.
-warnings.filterwarnings(
-    "ignore",
-    message="pkg_resources is deprecated as an API",
-    category=UserWarning,
-)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -61,10 +52,10 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "solo",
+    "siteconfig",
     "users",
     "foods",
-    "notifications",
-    "django_q",
+    "otp",
 ]
 
 MIDDLEWARE = [
@@ -91,7 +82,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
-                "foods.context_processors.cart",
+                "siteconfig.context_processors.cart",
             ],
         },
     },
@@ -142,14 +133,7 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Product/category photos: ImageKit (https://imagekit.io) or regular local media, switchable
-# by env var alone (restart/redeploy after changing it in .env or the Render dashboard):
-#   IMAGEKIT_ENABLED unset  -> ImageKit when both keys below are set, else regular media
-#   IMAGEKIT_ENABLED=false  -> regular local media for new uploads (photos already on ImageKit
-#                              keep being served from the CDN; see HybridMediaStorage)
-#   IMAGEKIT_ENABLED=true   -> ImageKit; both keys are then required
-# The private key is server-only — never expose it to the browser. Get both keys from
-# Dashboard -> Developer -> API keys / URL endpoints. Both-or-neither is enforced so a
-# half-filled .env fails loudly instead of silently falling back to ephemeral disk.
+# by env var alone (restart/redeploy after changing it in .env or the Render dashboard).
 def _resolve_imagekit_enabled(raw_value, private_key, url_endpoint):
     if bool(private_key) != bool(url_endpoint):
         raise ImproperlyConfigured(
@@ -175,7 +159,6 @@ def _resolve_imagekit_enabled(raw_value, private_key, url_endpoint):
 
 IMAGEKIT_PRIVATE_KEY = env("IMAGEKIT_PRIVATE_KEY", default="")
 IMAGEKIT_URL_ENDPOINT = env("IMAGEKIT_URL_ENDPOINT", default="")
-# Optional namespace folder inside the ImageKit library, e.g. "flameandgrill" -> /flameandgrill/foods/...
 IMAGEKIT_FOLDER = env("IMAGEKIT_FOLDER", default="")
 IMAGEKIT_ENABLED = _resolve_imagekit_enabled(
     env("IMAGEKIT_ENABLED", default=""), IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT
@@ -199,7 +182,6 @@ STORAGES = {
 }
 
 MEDIA_PATH = "media/"
-# The browser gets the routed prefix; the URLconf matches MEDIA_PATH on its own.
 MEDIA_URL = f"{SITE_PATH_PREFIX}/{MEDIA_PATH}" if SITE_PATH_PREFIX else f"/{MEDIA_PATH}"
 MEDIA_ROOT = BASE_DIR / "media"
 
@@ -212,76 +194,22 @@ LOGOUT_REDIRECT_URL = "foods:home"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Outbound mail. The Email Settings row in the admin picks console or SMTP when the message
-# actually leaves, so these are the transport-independent fallbacks behind it.
-EMAIL_BACKEND = "notifications.backends.SiteEmailBackend"
+# Keep simple console email backend by default (no notification outbox/sending module).
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Flame & Grill <orders@flameandgrill.local>")
-EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=15)
-
-# --- Django-Q task queue ---------------------------------------------------------------
-# The ORM broker stores queued tasks in PostgreSQL, so no Redis/broker service is needed.
-# `python manage.py qcluster` executes queued tasks and drives the scheduler. Gunicorn does
-# not start it. Render's free plan has no Background Worker, so start.sh launches qcluster
-# in the same Web Service as Gunicorn; a paid plan can give qcluster its own worker instead.
-#
-# Local development without qcluster can set Q_CLUSTER_SYNC=true: tasks then run inside the
-# request process. Trade-off: a slow send delays that request, and the scheduled retry sweep
-# does not run (use `python manage.py dispatch_notifications` manually).
-Q_CLUSTER = {
-    "name": env("Q_CLUSTER_NAME", default="flameandgrill"),
-    "workers": env.int("Q_CLUSTER_WORKERS", default=2),
-    "timeout": env.int("Q_CLUSTER_TIMEOUT", default=300),
-    "retry": env.int("Q_CLUSTER_RETRY", default=360),
-    "queue_limit": env.int("Q_CLUSTER_QUEUE_LIMIT", default=50),
-    "save_limit": env.int("Q_CLUSTER_SAVE_LIMIT", default=250),
-    "orm": "default",
-    "sync": env.bool("Q_CLUSTER_SYNC", default=False),
-    "catch_up": env.bool("Q_CLUSTER_CATCH_UP", default=False),
-    "scheduler": env.bool("Q_CLUSTER_SCHEDULER", default=True),
-    "label": "Django Q",
-}
-
-# Django-Q keeps a row for every finished task (Admin -> Successful tasks / Failed tasks).
-# `save_limit` only trims successful rows by count and never trims failed ones, so a periodic
-# schedule (notifications.maintenance.purge_finished_tasks) deletes them by age instead.
-# Failures default to a longer window because they are the ones worth reading after the fact.
-Q_TASK_SUCCESS_RETENTION_HOURS = env.int("Q_TASK_SUCCESS_RETENTION_HOURS", default=24)
-Q_TASK_FAILURE_RETENTION_HOURS = env.int("Q_TASK_FAILURE_RETENTION_HOURS", default=168)
-# How often that cleanup runs. Migration 0004 reads this once, when it seeds the schedule row;
-# afterwards the row itself (Admin -> Scheduled tasks) is the source of truth, so admin edits
-# are not clobbered on redeploy. Use 24 for a once-a-day (e.g. late-night) cleanup. Clamped to
-# at least 1 hour so a stray 0 cannot turn it into a every-minute queued task on the free plan.
-Q_TASK_CLEANUP_INTERVAL_HOURS = max(1, env.int("Q_TASK_CLEANUP_INTERVAL_HOURS", default=1))
-
-NOTIFICATION_MAX_ATTEMPTS = env.int("NOTIFICATION_MAX_ATTEMPTS", default=5)
-NOTIFICATION_RETRY_BASE_SECONDS = env.int("NOTIFICATION_RETRY_BASE_SECONDS", default=60)
-NOTIFICATION_RETRY_MAX_SECONDS = env.int("NOTIFICATION_RETRY_MAX_SECONDS", default=3600)
 
 LOG_LEVEL = env("DJANGO_LOG_LEVEL", default="INFO")
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "verbose": {
-            "format": "{levelname} {asctime} {name} {process:d} {message}",
-            "style": "{",
-        },
+        "verbose": {"format": "{levelname} {asctime} {name} {process:d} {message}", "style": "{"},
     },
-    "handlers": {
-        "console": {
-            "class": "logging.StreamHandler",
-            "formatter": "verbose",
-        },
-    },
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "verbose"}},
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
-    "loggers": {
-        "django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
-    },
+    "loggers": {"django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False}},
 }
 
-# Cookies and transport security. Render terminates TLS at its proxy, so keep the redirect
-# off by default (it can break Render's internal health check); enable it with an env var if
-# the proxy does not already force https.
 SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=not DEBUG)
 CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=not DEBUG)
 SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=False)
@@ -290,7 +218,4 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", defa
 SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 X_FRAME_OPTIONS = "DENY"
 
-# Optional one-time protection for /accounts/setup/. When set, the setup page requires
-# ?token=... (or the same value in the form). Leave empty to allow first-run setup with
-# no shell; the page still locks itself after the first superuser exists.
 ADMIN_SETUP_TOKEN = env("ADMIN_SETUP_TOKEN", default="")
