@@ -57,6 +57,17 @@ def current_rule():
     return rule_for_currency(site_setting.get_solo().currency)
 
 
+def comparable_digits(raw):
+    """Digits-only representation used for loose phone matching (login lookup)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    compact = raw.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+    if compact.startswith("00"):
+        compact = compact[2:]
+    return "".join(ch for ch in compact if ch.isdigit())
+
+
 def _normalize_with_rule(raw, rule):
     """Normalize a phone number against a specific country rule."""
     raw = (raw or "").strip()
