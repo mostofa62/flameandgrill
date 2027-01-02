@@ -1,118 +1,147 @@
-"""Phone number rules for the two markets this site trades in.
+"""Country phone-number rules for the storefront forms.
 
-``SiteSetting.currency`` is what decides the country — the same row that picks the ৳ or $
-symbol also picks which mobile format sign-up and checkout accept, so switching the store to
-Australia switches the phone validation with it.
+The default country follows the site's currency: BDT means Bangladesh (+880, 11
+local digits), AUD means Australia (+61, 9 local digits). ``SiteSetting.currency`` is what decides the country.
 """
 
-import re
-from collections import namedtuple
+from dataclasses import dataclass
 
+from django import forms
 from django.apps import apps
 from django.core.exceptions import ValidationError
 
-Rule = namedtuple("Rule", "country name example placeholder national hint")
 
+@dataclass(frozen=True)
+class PhoneRule:
+    country: str
+    name: str
+    calling_code: str
+    trunk: str
+    local_digits: int
+    example_local: str
+
+    @property
+    def example(self):
+        # The number as a local person would type it, because that is what the site accepts.
+        return f"{self.trunk}{self.example_local}"
+
+
+# A currency maps to one default country. The currency field only offers BDT and AUD, so a
+# third rule is not needed here.
 RULES = {
-    "BDT": Rule(
-        country="880",
-        name="Bangladeshi",
-        example="01712345678",
-        placeholder="01XXXXXXXXX",
-        national=re.compile(r"^01[3-9]\d{8}$"),
-        hint="A Bangladeshi mobile number, like 01712345678.",
+    "BDT": PhoneRule(
+        country="BD",
+        name="Bangladesh",
+        calling_code="880",
+        trunk="0",
+        local_digits=11,
+        example_local="1712345678",
     ),
-    "AUD": Rule(
-        country="61",
-        name="Australian",
-        example="0412345678",
-        placeholder="04XXXXXXXX",
-        national=re.compile(r"^0[2-9]\d{8}$"),
-        hint="An Australian mobile number, like 0412 345 678.",
+    "AUD": PhoneRule(
+        country="AU",
+        name="Australia",
+        calling_code="61",
+        trunk="0",
+        local_digits=9,
+        example_local="412345678",
     ),
 }
 
-# 880 before 61, so a leading 880 is never read as a shorter code.
-COUNTRY_CODES = sorted((rule.country for rule in RULES.values()), key=len, reverse=True)
+
+def rule_for_currency(code):
+    return RULES.get(code, RULES["AUD"])
 
 
 def current_rule():
-    """The rule for the currency the site is currently priced in."""
-    site_setting = apps.get_model("foods", "SiteSetting")
-    return RULES[site_setting.get_solo().currency]
+    """The rule for the currency the site is set to right now."""
+    site_setting = apps.get_model("siteconfig", "SiteSetting")
+    return rule_for_currency(site_setting.get_solo().currency)
 
 
-def digits_only(value):
-    return re.sub(r"\D", "", value or "")
+def normalize_phone(raw, rule):
+    """Return a phone number as plain local digits, or raise ValidationError.
 
-
-def comparable_digits(value):
-    """Bare subscriber digits, with the country code and trunk prefix dropped.
-
-    01712345678, +880 1712 345678 and 8801712345678 all come out as 1712345678, so a number
-    typed differently from how it was saved still matches. Sign-in uses this because the
-    stored writing should not matter there.
+    Accepts the everyday ways people type a number: spaces, dashes, a leading +country
+    code, or the local trunk prefix. Anything else is rejected so the number that lands in
+    the database is one the shop can actually read and dial.
     """
-    typed = digits_only(value)
-    for code in COUNTRY_CODES:
-        for prefix in (f"00{code}", code):
-            if typed.startswith(prefix) and len(typed) > len(prefix) + 6:
-                return strip_trunk(typed[len(prefix):])
-    return strip_trunk(typed)
-
-
-def strip_trunk(digits):
-    return digits.lstrip("0") or digits
-
-
-def to_national(value, rule):
-    """The number written the way this country writes it, or ``None`` if it is not one.
-
-    Accepts the national form and the international form, with or without a ``+`` and with
-    any spacing: ``+61412345678``, ``0061 412 345 678`` and ``0412 345 678`` are all the same
-    Australian number and all come back as ``0412345678``.
-    """
-    digits = digits_only(value)
-    if not digits:
-        return None
-    for prefix in (rule.country, f"00{rule.country}"):
-        if digits.startswith(prefix) and len(digits) > len(prefix):
-            digits = f"0{digits[len(prefix):]}"
-            break
-    return digits if rule.national.match(digits) else None
-
-
-def validate_phone(value):
-    """Return the number normalised for the site's country, or raise ``ValidationError``.
-
-    Blank stays blank — whether a number is required is the field's business, not this one.
-    """
-    if not value or not str(value).strip():
+    raw = (raw or "").strip()
+    if not raw:
         return ""
-    rule = current_rule()
-    national = to_national(value, rule)
-    if national is None:
+    if not all(ch in "0123456789+ -()" for ch in raw):
+        raise ValidationError(f"Use digits only, for example {rule.example}.")
+    compact = raw.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+    if compact.count("+") > 1 or ("+" in compact and not compact.startswith("+")):
+        raise ValidationError(f"Enter a valid {rule.name} mobile number, for example {rule.example}.")
+    digits = compact.lstrip("+")
+
+    if digits.startswith(rule.calling_code):
+        local = digits[len(rule.calling_code) :]
+    elif digits.startswith(rule.trunk):
+        local = digits
+    elif len(digits) == rule.local_digits - len(rule.trunk):
+        # Local number typed without its trunk 0.
+        local = f"{rule.trunk}{digits}"
+    else:
+        local = digits
+
+    expected = rule.local_digits
+    if not local.isdigit() or len(local) != expected:
         raise ValidationError(
-            f"Enter a valid {rule.name} mobile number, like {rule.example}.",
-            code="invalid_phone",
+            f"Enter a valid {rule.name} mobile number: {expected} digits, for example {rule.example}."
         )
-    return national
+    if not local.startswith(rule.trunk):
+        raise ValidationError(f"{rule.name} numbers start with {rule.trunk}, for example {rule.example}.")
+    return local
 
 
 class PhoneRuleMixin:
-    """Puts the site's current phone format on the form's phone field, and enforces it.
+    """Binds a form's ``phone`` field to the current country's rule.
 
-    Mixed into the storefront sign-up and checkout forms. Deliberately not a model validator:
-    a manager who edits an order after the site switches currency should still be able to save
-    the number the customer gave, not be blocked by a rule that arrived afterwards.
+    Must be listed before the Django form base so this clean_phone() wins.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if "phone" in self.fields:
-            rule = current_rule()
-            self.fields["phone"].widget.attrs["placeholder"] = rule.placeholder
-            self.fields["phone"].help_text = rule.hint
+        self.phone_rule = current_rule()
+        field = self.fields.get("phone")
+        if field is None:
+            return
+        field.label = "Phone number"
+        field.widget.attrs.update(
+            {
+                "placeholder": self.phone_rule.example,
+                "inputmode": "tel",
+                "autocomplete": "tel",
+            }
+        )
+        field.help_text = (
+            f"{self.phone_rule.name} number, {self.phone_rule.local_digits} digits "
+            f"(e.g. {self.phone_rule.example})."
+        )
 
     def clean_phone(self):
-        return validate_phone(self.cleaned_data.get("phone"))
+        phone = normalize_phone(self.cleaned_data.get("phone"), self.phone_rule)
+        # The number is the account's only real-world handle, so one person should not be able
+        # to sit behind two different emails with it.
+        taken = self._phone_owner(phone)
+        if taken is not None:
+            raise ValidationError(
+                f"This number is already on the account saved as {taken.email}. "
+                "Sign in to that account, or use a different number.",
+                code="phone_taken",
+            )
+        return phone
+
+    def _phone_owner(self, phone):
+        # A field dropped from the form must not open the gate by accident.
+        if not phone or "phone" not in self.fields:
+            return None
+        from .models import User
+
+        others = User.objects.filter(phone=phone)
+        # The profile form edits an existing row, so the row being edited is not "someone else".
+        myself = getattr(self, "instance", None)
+        if myself is not None and myself.pk:
+            others = others.exclude(pk=myself.pk)
+        return others.order_by("email").first()
