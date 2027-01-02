@@ -21,6 +21,7 @@ class MarkupEditorWidget(forms.Textarea):
             "vendor/codemirror/mode/css/css.min.js",
             "vendor/codemirror/mode/javascript/javascript.min.js",
             "vendor/codemirror/mode/htmlmixed/htmlmixed.min.js",
+            "vendor/codemirror/addon/fold/xml-fold.min.js",
             "vendor/codemirror/addon/edit/closetag.min.js",
             "vendor/codemirror/addon/edit/matchtags.min.js",
             "vendor/codemirror/addon/fold/foldcode.min.js",
