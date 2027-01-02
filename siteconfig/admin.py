@@ -15,7 +15,7 @@ class SiteSettingAdmin(SingletonModelAdmin):
             "Footer markup",
             {
                 "fields": ("footer_markup",),
-                "description": "Custom footer HTML/markup edited in a syntax-highlighted code editor. Use for contact details, social links, or short notes.",
+                "description": "Custom footer HTML/markup with a live preview tab. Use for contact details, social links, or short notes.",
             },
         ),
         (

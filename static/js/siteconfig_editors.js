@@ -1,4 +1,4 @@
-/* Admin editors for site settings: CodeMirror for markup/JSON plus a visual opening-hours form. */
+/* Lightweight admin editors for site settings: markup write/preview + visual opening hours. */
 (function () {
   "use strict";
 
@@ -6,8 +6,6 @@
     "monday", "tuesday", "wednesday", "thursday",
     "friday", "saturday", "sunday",
   ];
-
-  var DEFAULT_EVERYDAY = { open: "11:00", close: "23:00", closed: false };
 
   function defaultHours() {
     var days = {};
@@ -17,35 +15,59 @@
     return { mode: "everyday", everyday: { open: "11:00", close: "23:00", closed: false }, days: days };
   }
 
-  function initMarkup(textarea) {
-    if (typeof CodeMirror === "undefined") { return; }
-    CodeMirror.fromTextArea(textarea, {
-      mode: "htmlmixed",
-      lineNumbers: true,
-      lineWrapping: true,
-      indentUnit: 2,
-      tabSize: 2,
-      matchTags: { bothTags: true },
-      autoCloseTags: true,
-      foldGutter: true,
-      gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"],
+  function safePreviewMarkup(html) {
+    var box = document.createElement("div");
+    box.innerHTML = html || "";
+    box.querySelectorAll("script, iframe, object, embed, style").forEach(function (node) {
+      node.remove();
+    });
+    box.querySelectorAll("*").forEach(function (node) {
+      Array.prototype.slice.call(node.attributes).forEach(function (attr) {
+        var name = attr.name.toLowerCase();
+        var value = (attr.value || "").trim().toLowerCase();
+        if (name.indexOf("on") === 0 || (name === "href" && value.indexOf("javascript:") === 0)) {
+          node.removeAttribute(attr.name);
+        }
+      });
+    });
+    return box.innerHTML;
+  }
+
+  function initMarkup(root) {
+    var textarea = root.querySelector("textarea");
+    var preview = root.querySelector("[data-sc-preview]");
+    if (!textarea) { return; }
+
+    textarea.addEventListener("keydown", function (event) {
+      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        var start = textarea.selectionStart;
+        var end = textarea.selectionEnd;
+        var value = textarea.value;
+        textarea.value = value.slice(0, start) + "  " + value.slice(end);
+        textarea.selectionStart = textarea.selectionEnd = start + 2;
+      }
+    });
+
+    root.querySelectorAll("[data-sc-markup-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var name = tab.getAttribute("data-sc-markup-tab");
+        root.querySelectorAll("[data-sc-markup-tab]").forEach(function (t) {
+          t.classList.toggle("is-active", t === tab);
+        });
+        root.querySelectorAll("[data-sc-markup-pane]").forEach(function (pane) {
+          pane.hidden = pane.getAttribute("data-sc-markup-pane") !== name;
+        });
+        if (name === "preview" && preview) {
+          preview.innerHTML = safePreviewMarkup(textarea.value);
+        }
+      });
     });
   }
 
   function initHours(root) {
     var textarea = root.querySelector("textarea[data-sc-json]");
     if (!textarea) { return; }
-
-    var cm = typeof CodeMirror === "undefined" ? null : CodeMirror.fromTextArea(textarea, {
-      mode: "application/json",
-      lineNumbers: true,
-      indentUnit: 2,
-      tabSize: 2,
-      autoCloseBrackets: true,
-      matchBrackets: true,
-      foldGutter: true,
-      gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"],
-    });
 
     var status = root.querySelector("[data-sc-status]");
     var everydayRow = root.querySelector("[data-sc-everyday] .sc-hours-row");
@@ -54,11 +76,6 @@
     var modeRadios = root.querySelectorAll(".sc-hours-mode input[type=radio]");
     var visualInputs = root.querySelectorAll(".sc-pane[data-sc-pane=visual] .sc-hours-row input");
 
-    function getValue() { return cm ? cm.getValue() : textarea.value; }
-    function setValue(value) {
-      if (cm) { cm.setValue(value); } else { textarea.value = value; }
-      textarea.value = value;
-    }
     function setStatus(message, isError) {
       if (!status) { return; }
       status.textContent = message || "";
@@ -66,19 +83,16 @@
     }
     function readJson() {
       try {
-        return { data: JSON.parse(getValue() || "{}") };
+        return { data: JSON.parse(textarea.value || "{}") };
       } catch (err) {
         return { error: err.message };
       }
     }
     function applySlot(row, slot) {
       var data = slot && typeof slot === "object" ? slot : {};
-      var open = row.querySelector("[data-sc-open]");
-      var close = row.querySelector("[data-sc-close]");
-      var closed = row.querySelector("[data-sc-closed]");
-      open.value = typeof data.open === "string" ? data.open : "";
-      close.value = typeof data.close === "string" ? data.close : "";
-      closed.checked = data.closed === true;
+      row.querySelector("[data-sc-open]").value = typeof data.open === "string" ? data.open : "";
+      row.querySelector("[data-sc-close]").value = typeof data.close === "string" ? data.close : "";
+      row.querySelector("[data-sc-closed]").checked = data.closed === true;
     }
     function slotValue(row) {
       return {
@@ -109,7 +123,7 @@
         modeRadios[i].checked = modeRadios[i].value === mode;
       }
       toggleMode(mode);
-      var everyday = data.everyday || DEFAULT_EVERYDAY;
+      var everyday = data.everyday || defaultHours().everyday;
       applySlot(everydayRow, everyday);
       root.querySelectorAll("[data-sc-day]").forEach(function (row) {
         var key = row.getAttribute("data-sc-day");
@@ -129,7 +143,7 @@
           closed: everyday.closed,
         };
       });
-      setValue(JSON.stringify(data, null, 2));
+      textarea.value = JSON.stringify(data, null, 2);
       setStatus("Saved into the form.", false);
     }
     function switchTab(name) {
@@ -139,10 +153,8 @@
       root.querySelectorAll("[data-sc-pane]").forEach(function (pane) {
         pane.hidden = pane.getAttribute("data-sc-pane") !== name;
       });
-      if (name === "visual") {
-        syncVisualFromJson(false);
-      } else if (cm) {
-        cm.refresh();
+      if (name === "visual" && !syncVisualFromJson(false)) {
+        switchTab("code");
       }
     }
 
@@ -166,13 +178,10 @@
       }
     });
 
-    if (cm) {
-      cm.on("change", function () {
-        textarea.value = cm.getValue();
-        var visualPane = root.querySelector("[data-sc-pane=visual]");
-        if (visualPane && !visualPane.hidden) { syncVisualFromJson(false); }
-      });
-    }
+    textarea.addEventListener("input", function () {
+      var visualPane = root.querySelector("[data-sc-pane=visual]");
+      if (visualPane && !visualPane.hidden) { syncVisualFromJson(false); }
+    });
 
     var formatButton = root.querySelector("[data-sc-format]");
     if (formatButton) {
@@ -182,7 +191,7 @@
           setStatus("Cannot format: " + parsed.error, true);
           return;
         }
-        setValue(JSON.stringify(parsed.data, null, 2));
+        textarea.value = JSON.stringify(parsed.data, null, 2);
         setStatus("JSON formatted.", false);
       });
     }
@@ -190,19 +199,22 @@
     var resetButton = root.querySelector("[data-sc-reset]");
     if (resetButton) {
       resetButton.addEventListener("click", function () {
-        setValue(JSON.stringify(defaultHours(), null, 2));
+        textarea.value = JSON.stringify(defaultHours(), null, 2);
         syncVisualFromJson(false);
         setStatus("Default hours loaded.", false);
       });
     }
 
+    if (!textarea.value.trim()) {
+      textarea.value = JSON.stringify(defaultHours(), null, 2);
+    }
     if (!syncVisualFromJson(false)) {
       switchTab("code");
     }
   }
 
   function init() {
-    document.querySelectorAll(".siteconfig-markup-input").forEach(initMarkup);
+    document.querySelectorAll("[data-markup-editor]").forEach(initMarkup);
     document.querySelectorAll("[data-hours-editor]").forEach(initHours);
   }
 

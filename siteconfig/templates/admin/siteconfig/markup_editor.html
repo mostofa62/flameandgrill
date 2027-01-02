@@ -1,3 +1,13 @@
-<div class="siteconfig-markup-editor">
-  <textarea name="{{ widget.name }}"{% include "django/forms/widgets/attrs.html" %}>{{ widget.value|default_if_none:"" }}</textarea>
+<div class="siteconfig-markup-editor" data-markup-editor>
+  <div class="sc-tabs">
+    <button type="button" class="sc-tab is-active" data-sc-markup-tab="write">Write markup</button>
+    <button type="button" class="sc-tab" data-sc-markup-tab="preview">Preview</button>
+    <span class="sc-hint">HTML allowed &middot; Tab indents</span>
+  </div>
+  <div class="sc-pane" data-sc-markup-pane="write">
+    <textarea name="{{ widget.name }}"{% include "django/forms/widgets/attrs.html" %}>{{ widget.value|default_if_none:"" }}</textarea>
+  </div>
+  <div class="sc-pane" data-sc-markup-pane="preview" hidden>
+    <div class="sc-markup-preview" data-sc-preview></div>
+  </div>
 </div>
