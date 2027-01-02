@@ -2,6 +2,14 @@ from django.db import migrations, models
 import siteconfig.models
 
 
+def create_if_missing(apps, schema_editor):
+    table = "foods_sitesetting"
+    if table in schema_editor.connection.introspection.table_names():
+        return
+    SiteSetting = apps.get_model("siteconfig", "SiteSetting")
+    schema_editor.create_model(SiteSetting)
+
+
 class Migration(migrations.Migration):
     initial = True
 
@@ -11,7 +19,9 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.SeparateDatabaseAndState(
-            database_operations=[],
+            database_operations=[
+                migrations.RunPython(create_if_missing, migrations.RunPython.noop),
+            ],
             state_operations=[
                 migrations.CreateModel(
                     name="SiteSetting",
