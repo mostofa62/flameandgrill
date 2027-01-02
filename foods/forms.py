@@ -2,6 +2,7 @@ from django import forms
 from django.db import DatabaseError
 
 from orders.utils import get_order_settings
+from payments.utils import get_payment_settings
 from users.phones import PhoneRuleMixin
 
 from .models import Food, Order
@@ -35,6 +36,9 @@ class CheckoutForm(PhoneRuleMixin, forms.ModelForm):
         ),
         help_text="So we can write to you if the kitchen has a question about this order.",
     )
+
+    # Card nonce/token produced by the Square Web Payments SDK in the browser.
+    square_nonce = forms.CharField(required=False, widget=forms.HiddenInput(attrs={"id": "id_square_nonce"}))
 
     class Meta:
         model = Order
@@ -81,6 +85,28 @@ class CheckoutForm(PhoneRuleMixin, forms.ModelForm):
         if len(choices) == 1:
             self.fields["fulfillment_method"].initial = choices[0][0]
 
+        # Payment methods come from the separate Payment settings singleton.
+        payment_methods = [Order.CASH]
+        try:
+            payment_methods = get_payment_settings().available_payment_methods()
+        except DatabaseError:
+            # Before the payments migration runs, keep checkout usable with cash.
+            pass
+        enabled_payment = set(payment_methods)
+        payment_choices = [
+            (value, label)
+            for value, label in Order.PAYMENT_CHOICES
+            if value in enabled_payment
+        ]
+        if not payment_choices:
+            # Never leave a customer with no way to pay.
+            payment_choices = [(Order.CASH, dict(Order.PAYMENT_CHOICES)[Order.CASH])]
+            enabled_payment = {Order.CASH}
+        self.fields["payment_method"].choices = payment_choices
+        self.enabled_payment_methods = enabled_payment
+        if len(payment_choices) == 1:
+            self.fields["payment_method"].initial = payment_choices[0][0]
+
     def clean_fulfillment_method(self):
         method = self.cleaned_data.get("fulfillment_method")
         enabled = getattr(self, "enabled_fulfillment_methods", {v for v, _ in Order.METHOD_CHOICES})
@@ -88,11 +114,31 @@ class CheckoutForm(PhoneRuleMixin, forms.ModelForm):
             raise forms.ValidationError("This fulfillment method is currently unavailable. Please choose another option.")
         return method
 
+    def clean_payment_method(self):
+        method = self.cleaned_data.get("payment_method")
+        enabled = getattr(
+            self, "enabled_payment_methods", {Order.CASH}
+        )
+        if method not in enabled:
+            raise forms.ValidationError(
+                "This payment method is currently unavailable. Please choose another option."
+            )
+        return method
+
+    def clean_square_nonce(self):
+        return (self.cleaned_data.get("square_nonce") or "").strip()
+
     def clean(self):
         cleaned = super().clean()
         method = cleaned.get("fulfillment_method")
         address = (cleaned.get("address") or "").strip()
         minutes = cleaned.get("arrival_minutes")
+
+        if cleaned.get("payment_method") == Order.SQUARE and not cleaned.get("square_nonce"):
+            self.add_error(
+                "payment_method",
+                "Enter your card details so we can process the Square payment.",
+            )
 
         if method == Order.DELIVERY:
             cleaned["arrival_minutes"] = None

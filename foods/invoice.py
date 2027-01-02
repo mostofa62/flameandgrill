@@ -77,7 +77,7 @@ def build_invoice_pdf(order):
         ["Email", order.email or "-"],
         ["Method", how],
         ["Address / arrival", where],
-        ["Payment", order.get_payment_method_display()],
+        ["Payment", f"{order.get_payment_method_display()} ({order.get_payment_status_display()})"],
         ["Status", order.get_status_display()],
     ]
     if order.note:

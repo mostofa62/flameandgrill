@@ -25,7 +25,7 @@
             <span class="choice-body">
               <strong>{{ choice.data.label }}</strong>
               {% if choice.data.value == 'delivery' %}
-                <small>A rider brings it hot and takes cash at the door.</small>
+                <small>A rider brings it hot to your door.</small>
               {% elif choice.data.value == 'takeaway' %}
                 <small>You pick it up from the counter - we pack it for your arrival time.</small>
               {% else %}
@@ -45,7 +45,7 @@
             <span class="choice-body">
               <strong>{{ only_label }}</strong>
               <small>
-                {% if only_value == 'delivery' %}A rider brings it hot and takes cash at the door.
+                {% if only_value == 'delivery' %}A rider brings it hot to your door.
                 {% elif only_value == 'takeaway' %}You pick it up from the counter - we pack it for your arrival time.
                 {% else %}Eat it here at a table - we keep your plates warm for when you arrive.{% endif %}
               </small>
@@ -101,11 +101,24 @@
           {{ choice.tag }}
           <span class="choice-body">
             <strong>{{ choice.data.label }}</strong>
-            <small>Cash to the rider, or at the counter when you collect or finish dining.</small>
+            {% if choice.data.value == 'square' %}
+              <small>Pay securely by card now - processed by Square.</small>
+            {% else %}
+              <small>Cash to the rider, or at the counter when you collect or finish dining.</small>
+            {% endif %}
           </span>
         </label>
       {% endfor %}
+      {% for error in form.payment_method.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
     </fieldset>
+    {{ form.square_nonce }}
+
+    <div class="field square-panel" id="square-payment-panel" hidden>
+      <label class="field-label">Card details</label>
+      <div id="square-card-container" class="square-card-container"></div>
+      <p class="field-error" id="square-card-errors" role="alert"></p>
+      <p class="field-help">Your card details are sent directly to Square and never touch our server.</p>
+    </div>
 
     <div class="field">
       <label class="field-label" for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>
@@ -113,8 +126,8 @@
       {% for error in form.note.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
     </div>
 
-    <button type="submit" class="button button-primary button-block button-large">
-      Place order - {{ currency }}{{ cart.subtotal|floatformat:2 }}
+    <button type="submit" class="button button-primary button-block button-large" id="checkout-submit">
+      <span id="checkout-submit-label">Place order</span> - {{ currency }}{{ cart.subtotal|floatformat:2 }}
     </button>
   </form>
 
@@ -131,17 +144,37 @@
     <dl class="summary-list">
       <dt>Subtotal</dt><dd class="summary-total">{{ currency }}{{ cart.subtotal|floatformat:2 }}</dd>
     </dl>
-    <p class="summary-note">Nothing is charged now - you pay in cash when the food reaches you or when you arrive.</p>
+    <p class="summary-note" id="payment-summary-note">Nothing is charged now - you pay in cash when the food reaches you or when you arrive.</p>
     <a class="button button-ghost button-block" href="{% url 'foods:cart_detail' %}">Edit cart</a>
   </aside>
 </div>
 {% endblock %}
 
 {% block scripts %}
+{% if square_checkout.enabled %}
+<script>
+  window.SQUARE_CHECKOUT = {
+    applicationId: "{{ square_checkout.application_id|escapejs }}",
+    locationId: "{{ square_checkout.location_id|escapejs }}",
+    environment: "{{ square_checkout.environment|escapejs }}"
+  };
+</script>
+<script src="https://web.squarecdn.com/v1/square.js"></script>
+{% endif %}
 <script>
   (function () {
     var form = document.querySelector(".checkout-form");
     if (!form) { return; }
+
+    var squarePanel = document.getElementById("square-payment-panel");
+    var squareContainer = document.getElementById("square-card-container");
+    var squareErrors = document.getElementById("square-card-errors");
+    var squareNonce = document.getElementById("id_square_nonce");
+    var summaryNote = document.getElementById("payment-summary-note");
+    var submitButton = document.getElementById("checkout-submit");
+    var squareCard = null;
+    var squareLoading = null;
+    var submitting = false;
 
     function currentMethod() {
       var checked = form.querySelector('input[name="fulfillment_method"]:checked');
@@ -150,11 +183,69 @@
       return hidden ? hidden.value : "";
     }
 
+    function currentPayment() {
+      var checked = form.querySelector('input[name="payment_method"]:checked');
+      return checked ? checked.value : "";
+    }
+
+    function showSquareError(message) {
+      if (squareErrors) { squareErrors.textContent = message || ""; }
+    }
+
+    function squareErrorMessage(err) {
+      if (err && err.errors && err.errors.length) {
+        return err.errors.map(function (item) { return item.message || item.code || ""; })
+          .filter(Boolean).join(" ");
+      }
+      return (err && err.message) || "Could not start the card form. Please reload and try again.";
+    }
+
+    function ensureSquareCard() {
+      if (!window.Square || !window.SQUARE_CHECKOUT) {
+        return Promise.reject(new Error("Square is not available right now. Please choose cash or reload."));
+      }
+      if (squareCard) { return Promise.resolve(squareCard); }
+      if (!squareLoading) {
+        squareLoading = Promise.resolve()
+          .then(function () {
+            var payments = window.Square.payments(
+              window.SQUARE_CHECKOUT.applicationId,
+              window.SQUARE_CHECKOUT.locationId
+            );
+            return Promise.resolve(payments.card());
+          })
+          .then(function (card) {
+            return Promise.resolve(card.attach("#square-card-container")).then(function () {
+              squareCard = card;
+              return card;
+            });
+          })
+          .catch(function (err) {
+            squareLoading = null;
+            throw err;
+          });
+      }
+      return squareLoading;
+    }
+
     function sync() {
       var value = currentMethod();
       form.querySelectorAll("[data-when]").forEach(function (block) {
         block.hidden = block.getAttribute("data-when").split(" ").indexOf(value) === -1;
       });
+      var payment = currentPayment();
+      var isSquare = payment === "square";
+      if (squarePanel) { squarePanel.hidden = !isSquare; }
+      if (isSquare) {
+        ensureSquareCard().catch(function (err) { showSquareError(squareErrorMessage(err)); });
+      } else {
+        showSquareError("");
+      }
+      if (summaryNote) {
+        summaryNote.textContent = isSquare
+          ? "Your card is charged securely now through Square. No cash is needed on arrival."
+          : "Nothing is charged now - you pay in cash when the food reaches you or when you arrive.";
+      }
       form.querySelectorAll(".choice-card").forEach(function (card) {
         var input = card.querySelector("input");
         if (input) { card.classList.toggle("is-selected", input.checked); }
@@ -164,6 +255,35 @@
     form.querySelectorAll('input[name="fulfillment_method"]').forEach(function (radio) {
       radio.addEventListener("change", sync);
     });
+    form.querySelectorAll('input[name="payment_method"]').forEach(function (radio) {
+      radio.addEventListener("change", sync);
+    });
+
+    form.addEventListener("submit", function (event) {
+      if (currentPayment() !== "square") { return; }
+      event.preventDefault();
+      if (submitting) { return; }
+      showSquareError("");
+      submitting = true;
+      if (submitButton) { submitButton.disabled = true; }
+
+      ensureSquareCard()
+        .then(function (card) { return card.tokenize(); })
+        .then(function (result) {
+          if (result && result.status === "OK" && result.token) {
+            if (squareNonce) { squareNonce.value = result.token; }
+            form.submit();
+            return;
+          }
+          throw result || { message: "Card details could not be verified. Please try again." };
+        })
+        .catch(function (err) {
+          submitting = false;
+          if (submitButton) { submitButton.disabled = false; }
+          showSquareError(squareErrorMessage(err));
+        });
+    });
+
     sync();
   })();
 </script>

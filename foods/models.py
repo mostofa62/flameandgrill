@@ -122,7 +122,22 @@ class Order(models.Model):
         (DINE_IN, "Dine-in"),
     ]
     CASH = "cash"
-    PAYMENT_CHOICES = [(CASH, "Cash")]
+    SQUARE = "square"
+    PAYMENT_CHOICES = [
+        (CASH, "Cash"),
+        (SQUARE, "Card (Square)"),
+    ]
+
+    PAYMENT_UNPAID = "unpaid"
+    PAYMENT_PAID = "paid"
+    PAYMENT_FAILED = "failed"
+    PAYMENT_REFUNDED = "refunded"
+    PAYMENT_STATUS_CHOICES = [
+        (PAYMENT_UNPAID, "Unpaid"),
+        (PAYMENT_PAID, "Paid"),
+        (PAYMENT_FAILED, "Failed"),
+        (PAYMENT_REFUNDED, "Refunded"),
+    ]
 
     PROGRESS_STEPS = [
         (PENDING, "Order placed"),
@@ -152,6 +167,9 @@ class Order(models.Model):
     )
     address = models.TextField(blank=True)
     payment_method = models.CharField(max_length=10, choices=PAYMENT_CHOICES, default=CASH)
+    payment_status = models.CharField(
+        max_length=12, choices=PAYMENT_STATUS_CHOICES, default=PAYMENT_UNPAID
+    )
     note = models.TextField(blank=True, verbose_name="Notes for the kitchen")
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=PENDING)
     created_at = models.DateTimeField(auto_now_add=True)

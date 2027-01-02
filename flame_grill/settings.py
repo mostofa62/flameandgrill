@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "users",
     "foods",
     "orders",
+    "payments",
     "otp",
 ]
 
@@ -164,6 +165,16 @@ IMAGEKIT_FOLDER = env("IMAGEKIT_FOLDER", default="")
 IMAGEKIT_ENABLED = _resolve_imagekit_enabled(
     env("IMAGEKIT_ENABLED", default=""), IMAGEKIT_PRIVATE_KEY, IMAGEKIT_URL_ENDPOINT
 )
+
+# Square payments: optional environment fallback. Anything saved in Admin -> Payment settings
+# takes priority; blank admin fields fall back to these values. Switching sandbox/live is done
+# from Payment settings (Square environment), not by redeploying.
+SQUARE_SANDBOX_APPLICATION_ID = env("SQUARE_SANDBOX_APPLICATION_ID", default="")
+SQUARE_SANDBOX_ACCESS_TOKEN = env("SQUARE_SANDBOX_ACCESS_TOKEN", default="")
+SQUARE_SANDBOX_LOCATION_ID = env("SQUARE_SANDBOX_LOCATION_ID", default="")
+SQUARE_LIVE_APPLICATION_ID = env("SQUARE_LIVE_APPLICATION_ID", default="")
+SQUARE_LIVE_ACCESS_TOKEN = env("SQUARE_LIVE_ACCESS_TOKEN", default="")
+SQUARE_LIVE_LOCATION_ID = env("SQUARE_LIVE_LOCATION_ID", default="")
 
 _DEFAULT_STORAGE_BACKEND = (
     "flame_grill.imagekit_storage.ImageKitStorage"

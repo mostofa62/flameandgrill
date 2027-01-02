@@ -59,13 +59,13 @@
     <h2>{{ order.get_fulfillment_method_display }}</h2>
     <p class="method-callout">
       {% if order.is_delivery %}
-        A rider takes it out to you — pay {{ order.get_payment_method_display|lower }} on arrival.
+        A rider takes it out to you — {% if order.payment_status == 'paid' %}already paid by card{% else %}pay {{ order.get_payment_method_display|lower }} on arrival{% endif %}.
       {% elif order.fulfillment_method == 'takeaway' %}
         Ready to collect in about {{ order.arrival_minutes }} minutes, around
-        {{ order.scheduled_arrival|date:"H:i" }} — pay at the counter.
+        {{ order.scheduled_arrival|date:"H:i" }} — {% if order.payment_status == 'paid' %}already paid by card{% else %}pay at the counter{% endif %}.
       {% else %}
         Table held for about {{ order.arrival_minutes }} minutes, around
-        {{ order.scheduled_arrival|date:"H:i" }} — pay when you finish.
+        {{ order.scheduled_arrival|date:"H:i" }} — {% if order.payment_status == 'paid' %}already paid by card{% else %}pay when you finish{% endif %}.
       {% endif %}
     </p>
     <dl class="detail-list">
@@ -73,7 +73,7 @@
       <dt>Phone</dt><dd>{{ order.phone }}</dd>
       {% if order.email %}<dt>Email</dt><dd>{{ order.email }}</dd>{% endif %}
       {% if order.address %}<dt>Address</dt><dd>{{ order.address }}</dd>{% endif %}
-      <dt>Payment</dt><dd>{{ order.get_payment_method_display }}</dd>
+      <dt>Payment</dt><dd>{{ order.get_payment_method_display }} · {{ order.get_payment_status_display }}</dd>
       {% if order.note %}<dt>Notes</dt><dd>{{ order.note }}</dd>{% endif %}
     </dl>
     <a class="button button-ghost button-block" href="{% url 'foods:order_invoice' order.reference %}">Download invoice (PDF)</a>

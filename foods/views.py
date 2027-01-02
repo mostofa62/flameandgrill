@@ -1,10 +1,13 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import DatabaseError
 from django.db.models import Prefetch, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from payments.square import PaymentError, charge_square_order, create_cash_transaction
+from payments.utils import get_payment_settings
 from users.models import User
 from siteconfig.utils import get_site_settings
 
@@ -103,6 +106,22 @@ def cart_remove(request, food_id):
     return redirect("foods:cart_detail")
 
 
+def _square_checkout_context():
+    """Public Square Web Payments SDK config for the checkout page (no secrets)."""
+    try:
+        sdk = get_payment_settings().square_sdk_config
+    except DatabaseError:
+        sdk = None
+    if not sdk:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "environment": sdk["environment"],
+        "application_id": sdk["application_id"],
+        "location_id": sdk["location_id"],
+    }
+
+
 def checkout(request):
     cart = Cart(request)
     if not cart:
@@ -117,6 +136,7 @@ def checkout(request):
             "phone": request.user.phone,
         }
     form = CheckoutForm(request.POST or None, initial=initial)
+    square_checkout = _square_checkout_context()
     if request.method == "POST" and form.is_valid():
         order = form.save(commit=False)
         if request.user.is_authenticated:
@@ -124,6 +144,7 @@ def checkout(request):
         else:
             order.user = User.objects.provision(order.email, full_name=order.full_name, phone=order.phone)
         order.status = Order.PENDING
+        order.payment_status = Order.PAYMENT_UNPAID
         order.save()
         for line in cart.items:
             OrderItem.objects.create(
@@ -133,6 +154,26 @@ def checkout(request):
                 quantity=line["quantity"],
                 unit_price=line["food"].price,
             )
+
+        try:
+            if order.payment_method == Order.SQUARE:
+                charge_square_order(order, form.cleaned_data["square_nonce"])
+            else:
+                create_cash_transaction(order)
+        except PaymentError as exc:
+            # Keep the failed attempt auditable, but cancel the order so it never reaches
+            # the kitchen. The cart is untouched so the customer can retry or pick cash.
+            order.status = Order.CANCELLED
+            order.payment_status = Order.PAYMENT_FAILED
+            order.save(update_fields=["status", "payment_status", "updated_at"])
+            form.add_error("payment_method", str(exc))
+            messages.error(request, f"Payment failed: {exc}")
+            return render(
+                request,
+                "foods/checkout.html",
+                {"cart": cart, "form": form, "square_checkout": square_checkout},
+            )
+
         cart.clear()
         if order.is_delivery:
             detail = f"We will call {order.phone} before the rider leaves."
@@ -143,7 +184,11 @@ def checkout(request):
         messages.success(request, f"Order {order.reference} confirmed. {detail}")
         return redirect("foods:order_detail", reference=order.reference)
 
-    return render(request, "foods/checkout.html", {"cart": cart, "form": form})
+    return render(
+        request,
+        "foods/checkout.html",
+        {"cart": cart, "form": form, "square_checkout": square_checkout},
+    )
 
 
 def order_detail(request, reference):

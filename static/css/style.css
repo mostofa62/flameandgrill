@@ -573,3 +573,13 @@ a:hover { text-decoration: underline; }
   .summary-card { position: static; }
   .order-ticket-items li { grid-template-columns: 40px 1fr auto auto; gap: 0.65rem; }
 }
+
+/* Square Web Payments SDK card form on checkout */
+.square-panel { margin-top: -0.4rem; }
+.square-card-container {
+  min-height: 90px;
+  padding: 0.75rem;
+  border: 1.5px solid rgba(23, 19, 15, 0.14);
+  border-radius: var(--radius);
+  background: #fff;
+}

@@ -49,12 +49,13 @@ class OrderAdmin(admin.ModelAdmin):
         "fulfillment_method",
         "arrival_minutes",
         "payment_method",
+        "payment_status",
         "status",
         "item_count",
         "order_total",
         "created_at",
     )
-    list_filter = ("status", "fulfillment_method", "payment_method", "created_at")
+    list_filter = ("status", "fulfillment_method", "payment_method", "payment_status", "created_at")
     search_fields = ("reference", "full_name", "email", "phone", "address")
     readonly_fields = ("reference", "created_at", "updated_at", "scheduled_arrival")
     inlines = (OrderItemInline,)
@@ -70,6 +71,7 @@ class OrderAdmin(admin.ModelAdmin):
                     "scheduled_arrival",
                     "address",
                     "payment_method",
+                    "payment_status",
                     "note",
                 )
             },
