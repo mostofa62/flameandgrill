@@ -1,5 +1,7 @@
 from django import forms
+from django.db import DatabaseError
 
+from orders.utils import get_order_settings
 from users.phones import PhoneRuleMixin
 
 from .models import Food, Order
@@ -57,6 +59,34 @@ class CheckoutForm(PhoneRuleMixin, forms.ModelForm):
             "payment_method": forms.RadioSelect(attrs={"class": "choice-input"}),
             "note": TEXTAREA_INPUT,
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        enabled = {value for value, _ in Order.METHOD_CHOICES}
+        try:
+            settings = get_order_settings()
+            configured = set(settings.enabled_fulfillment_methods)
+            if configured:
+                enabled = configured
+        except DatabaseError:
+            # Before the orders_ordersetting table exists/migrates, keep checkout usable.
+            pass
+
+        choices = [(value, label) for value, label in self.fields["fulfillment_method"].choices if value in enabled]
+        if not choices:
+            choices = list(Order.METHOD_CHOICES)
+            enabled = {value for value, _ in choices}
+        self.fields["fulfillment_method"].choices = choices
+        self.enabled_fulfillment_methods = enabled
+        if len(choices) == 1:
+            self.fields["fulfillment_method"].initial = choices[0][0]
+
+    def clean_fulfillment_method(self):
+        method = self.cleaned_data.get("fulfillment_method")
+        enabled = getattr(self, "enabled_fulfillment_methods", {v for v, _ in Order.METHOD_CHOICES})
+        if method not in enabled:
+            raise forms.ValidationError("This fulfillment method is currently unavailable. Please choose another option.")
+        return method
 
     def clean(self):
         cleaned = super().clean()

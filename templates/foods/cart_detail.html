@@ -6,7 +6,7 @@
 {% block content %}
 <section class="page-head">
   <h1>Your cart</h1>
-  <p>Review the plates below, then choose a delivery spot.</p>
+  <p>Review the plates below, then choose how you would like to get them.</p>
 </section>
 
 {% if cart_items %}
@@ -53,7 +53,7 @@
         <dt>Items</dt><dd>{{ cart_count }}</dd>
         <dt>Subtotal</dt><dd class="summary-total">{{ currency }}{{ cart.subtotal|floatformat:2 }}</dd>
       </dl>
-      <p class="summary-note">Delivery is charged on arrival. Kitchen confirms your order by phone.</p>
+      <p class="summary-note">Pay in cash when your food reaches you or when you arrive. Kitchen confirms your order by phone.</p>
       <a class="button button-primary button-block button-large" href="{% url 'foods:checkout' %}">
         Checkout · {{ currency }}{{ cart.subtotal|floatformat:2 }}
       </a>

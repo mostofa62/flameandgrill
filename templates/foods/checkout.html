@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Checkout · {{ site_settings.site_name }}{% endblock %}
+{% block title %}Checkout | {{ site_settings.site_name }}{% endblock %}
 
 {% block content %}
 <section class="page-head">
@@ -16,24 +16,45 @@
       <ul class="field-errors">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>
     {% endif %}
 
-    <fieldset class="choice-group">
-      <legend class="group-label">How should you get it?</legend>
-      {% for choice in form.fulfillment_method %}
-        <label class="choice-card">
-          {{ choice.tag }}
-          <span class="choice-body">
-            <strong>{{ choice.data.label }}</strong>
-            {% if choice.data.value == 'delivery' %}
-              <small>A rider brings it hot and takes cash at the door.</small>
-            {% elif choice.data.value == 'takeaway' %}
-              <small>You pick it up from the counter — we pack it for your arrival time.</small>
-            {% else %}
-              <small>Eat it here at a table — we keep your plates warm for when you arrive.</small>
-            {% endif %}
-          </span>
-        </label>
-      {% endfor %}
-    </fieldset>
+    {% if form.fields.fulfillment_method.choices|length > 1 %}
+      <fieldset class="choice-group">
+        <legend class="group-label">How should you get it?</legend>
+        {% for choice in form.fulfillment_method %}
+          <label class="choice-card">
+            {{ choice.tag }}
+            <span class="choice-body">
+              <strong>{{ choice.data.label }}</strong>
+              {% if choice.data.value == 'delivery' %}
+                <small>A rider brings it hot and takes cash at the door.</small>
+              {% elif choice.data.value == 'takeaway' %}
+                <small>You pick it up from the counter - we pack it for your arrival time.</small>
+              {% else %}
+                <small>Eat it here at a table - we keep your plates warm for when you arrive.</small>
+              {% endif %}
+            </span>
+          </label>
+        {% endfor %}
+      </fieldset>
+      {% for error in form.fulfillment_method.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    {% else %}
+      {% with only_value=form.fields.fulfillment_method.choices.0.0 only_label=form.fields.fulfillment_method.choices.0.1 %}
+        <input type="hidden" name="fulfillment_method" value="{{ only_value }}">
+        <div class="choice-group">
+          <p class="group-label">How should you get it?</p>
+          <div class="choice-card is-selected">
+            <span class="choice-body">
+              <strong>{{ only_label }}</strong>
+              <small>
+                {% if only_value == 'delivery' %}A rider brings it hot and takes cash at the door.
+                {% elif only_value == 'takeaway' %}You pick it up from the counter - we pack it for your arrival time.
+                {% else %}Eat it here at a table - we keep your plates warm for when you arrive.{% endif %}
+              </small>
+            </span>
+          </div>
+        </div>
+      {% endwith %}
+      {% for error in form.fulfillment_method.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+    {% endif %}
 
     <div class="field-row">
       <div class="field">
@@ -93,7 +114,7 @@
     </div>
 
     <button type="submit" class="button button-primary button-block button-large">
-      Place order · {{ currency }}{{ cart.subtotal|floatformat:2 }}
+      Place order - {{ currency }}{{ cart.subtotal|floatformat:2 }}
     </button>
   </form>
 
@@ -102,7 +123,7 @@
     <ul class="summary-items">
       {% for line in cart_items %}
         <li>
-          <span>{{ line.food.name }} × {{ line.quantity }}</span>
+          <span>{{ line.food.name }} x {{ line.quantity }}</span>
           <span>{{ currency }}{{ line.line_total|floatformat:2 }}</span>
         </li>
       {% endfor %}
@@ -110,7 +131,7 @@
     <dl class="summary-list">
       <dt>Subtotal</dt><dd class="summary-total">{{ currency }}{{ cart.subtotal|floatformat:2 }}</dd>
     </dl>
-    <p class="summary-note">Nothing is charged now — you pay in cash when the food reaches you or when you arrive.</p>
+    <p class="summary-note">Nothing is charged now - you pay in cash when the food reaches you or when you arrive.</p>
     <a class="button button-ghost button-block" href="{% url 'foods:cart_detail' %}">Edit cart</a>
   </aside>
 </div>
@@ -122,14 +143,21 @@
     var form = document.querySelector(".checkout-form");
     if (!form) { return; }
 
-    function sync() {
+    function currentMethod() {
       var checked = form.querySelector('input[name="fulfillment_method"]:checked');
-      var value = checked ? checked.value : "";
+      if (checked) { return checked.value; }
+      var hidden = form.querySelector('input[type="hidden"][name="fulfillment_method"]');
+      return hidden ? hidden.value : "";
+    }
+
+    function sync() {
+      var value = currentMethod();
       form.querySelectorAll("[data-when]").forEach(function (block) {
         block.hidden = block.getAttribute("data-when").split(" ").indexOf(value) === -1;
       });
       form.querySelectorAll(".choice-card").forEach(function (card) {
-        card.classList.toggle("is-selected", card.querySelector("input").checked);
+        var input = card.querySelector("input");
+        if (input) { card.classList.toggle("is-selected", input.checked); }
       });
     }
 

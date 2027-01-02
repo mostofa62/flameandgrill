@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "siteconfig",
     "users",
     "foods",
+    "orders",
     "otp",
 ]
 

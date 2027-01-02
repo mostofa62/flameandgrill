@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
             name="serving_note",
             field=models.CharField(
                 blank=True,
-                help_text="Short note shown with the dish, e.g. 'Naan, Salad & Sauce Included'.",
+                help_text="Optional note shown with the dish (e.g. includes/sauce note).",
                 max_length=200,
             ),
         ),
