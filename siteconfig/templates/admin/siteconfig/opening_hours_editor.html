@@ -1,0 +1,43 @@
+<div class="siteconfig-hours-editor" data-hours-editor>
+  <div class="sc-hours-tabs">
+    <button type="button" class="sc-tab is-active" data-sc-tab="visual">Visual editor</button>
+    <button type="button" class="sc-tab" data-sc-tab="code">JSON code</button>
+    <span class="sc-hours-status" data-sc-status></span>
+  </div>
+
+  <div class="sc-pane" data-sc-pane="visual">
+    <div class="sc-hours-mode">
+      <label><input type="radio" name="sc-mode-{{ widget.name }}" value="everyday" checked> Same hours every day</label>
+      <label><input type="radio" name="sc-mode-{{ widget.name }}" value="daywise"> Different hours each day</label>
+    </div>
+
+    <div class="sc-hours-everyday" data-sc-everyday>
+      <div class="sc-hours-row">
+        <span>Every day</span>
+        <label class="sc-time">Open <input type="time" data-sc-open></label>
+        <label class="sc-time">Close <input type="time" data-sc-close></label>
+        <label class="sc-closed"><input type="checkbox" data-sc-closed> Closed</label>
+      </div>
+    </div>
+
+    <div class="sc-hours-days" data-sc-days hidden>
+      {% for key, label in weekdays %}
+        <div class="sc-hours-row" data-sc-day="{{ key }}">
+          <span>{{ label }}</span>
+          <label class="sc-time">Open <input type="time" data-sc-open></label>
+          <label class="sc-time">Close <input type="time" data-sc-close></label>
+          <label class="sc-closed"><input type="checkbox" data-sc-closed> Closed</label>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="sc-pane" data-sc-pane="code" hidden>
+    <div class="sc-code-toolbar">
+      <button type="button" class="button" data-sc-format>Format JSON</button>
+      <button type="button" class="button" data-sc-reset>Use default hours</button>
+      <span class="sc-code-hint">Saved automatically into the form when you submit.</span>
+    </div>
+    <textarea name="{{ widget.name }}"{% include "django/forms/widgets/attrs.html" %}>{{ widget.value|default_if_none:"" }}</textarea>
+  </div>
+</div>

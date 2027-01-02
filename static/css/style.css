@@ -132,7 +132,8 @@ a:hover { text-decoration: underline; }
   box-shadow: var(--shadow);
   margin-bottom: 2.5rem;
 }
-.hero h1 { margin: 0 0 0.75rem; font-size: clamp(1.6rem, 3vw, 2.4rem); }
+.hero h1, .hero .hero-title { margin: 0 0 0.75rem; font-size: clamp(1.6rem, 3vw, 2.4rem); }
+.hero .hero-title a { color: inherit; text-decoration: underline; }
 .hero p { margin: 0 0 1.25rem; color: rgba(244, 239, 231, 0.82); }
 .hero-logo { width: 100%; max-width: 240px; margin-inline: auto; border-radius: 50%; background: #fff; padding: 8px; }
 
@@ -561,7 +562,8 @@ a:hover { text-decoration: underline; }
 .site-footer { background: var(--charcoal); color: rgba(244, 239, 231, 0.8); padding-block: 2rem; }
 .footer-inner { display: flex; align-items: center; gap: 1.25rem; }
 .footer-logo { width: 64px; border-radius: 50%; background: #fff; padding: 5px; }
-.site-footer p { margin: 0; }
+.site-footer p, .footer-tagline { margin: 0; }
+.footer-tagline a, .footer-markup a { color: inherit; text-decoration: underline; }
 .fineprint { font-size: 0.8rem; color: rgba(244, 239, 231, 0.55); }
 
 @media (max-width: 900px) {

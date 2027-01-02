@@ -6,7 +6,7 @@
 {% block content %}
 <section class="hero">
   <div class="hero-copy">
-    <h1>{{ site_settings.tagline }}</h1>
+    <div class="hero-title">{{ site_settings.tagline|safe }}</div>
     <p>Pick your plates, fill the cart and check out in seconds — no account needed.</p>
     <a class="button button-primary" href="#menu">Browse the menu</a>
   </div>

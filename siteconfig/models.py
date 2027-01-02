@@ -1,8 +1,37 @@
 import json
+import re
 
 from django.core.exceptions import ValidationError
 from django.db import models
 from solo.models import SingletonModel
+
+
+WEEKDAYS = (
+    ("monday", "Monday"),
+    ("tuesday", "Tuesday"),
+    ("wednesday", "Wednesday"),
+    ("thursday", "Thursday"),
+    ("friday", "Friday"),
+    ("saturday", "Saturday"),
+    ("sunday", "Sunday"),
+)
+TIME_PATTERN = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+def _validate_hours_slot(slot, label, errors):
+    if slot is None:
+        return
+    if not isinstance(slot, dict):
+        errors.append(f"{label} must be an object with open, close and closed.")
+        return
+    if not isinstance(slot.get("closed", False), bool):
+        errors.append(f"{label}.closed must be true or false.")
+    for key in ("open", "close"):
+        value = slot.get(key, "")
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str) or not TIME_PATTERN.fullmatch(value.strip()):
+            errors.append(f"{label}.{key} must be a 24-hour time like 11:00.")
 
 
 def default_opening_hours():
@@ -31,9 +60,10 @@ class SiteSetting(SingletonModel):
     MAX_PAGE_SIZE = 200
 
     site_name = models.CharField(max_length=120, default="Flame & Grill Smokehouse")
-    tagline = models.CharField(
-        max_length=200,
+    tagline = models.TextField(
+        blank=True,
         default="Charcoal-grilled favourites, delivered while they're still sizzling.",
+        help_text="HTML/markup shown in the storefront hero and footer, e.g. <em>Smoky</em> favourites or a <br> line break.",
     )
     currency = models.CharField(
         max_length=3,
@@ -111,6 +141,22 @@ class SiteSetting(SingletonModel):
             self.opening_hours = default_opening_hours()
         if not isinstance(self.opening_hours, dict):
             errors["opening_hours"] = "Opening hours must be a JSON object."
+        else:
+            hour_errors = []
+            mode = self.opening_hours.get("mode", "everyday")
+            if mode not in ("everyday", "daywise"):
+                hour_errors.append('mode must be "everyday" or "daywise".')
+            if mode == "everyday":
+                _validate_hours_slot(self.opening_hours.get("everyday") or {}, "everyday", hour_errors)
+            else:
+                days = self.opening_hours.get("days") or {}
+                if not isinstance(days, dict):
+                    hour_errors.append("days must be an object keyed by weekday names.")
+                else:
+                    for key, label in WEEKDAYS:
+                        _validate_hours_slot(days.get(key) or {}, label, hour_errors)
+            if hour_errors:
+                errors["opening_hours"] = " ".join(hour_errors)
         if errors:
             raise ValidationError(errors)
 

@@ -1,11 +1,13 @@
 from django.contrib import admin
 from solo.admin import SingletonModelAdmin
 
+from .forms import SiteSettingForm
 from .models import SiteSetting
 
 
 @admin.register(SiteSetting)
 class SiteSettingAdmin(SingletonModelAdmin):
+    form = SiteSettingForm
     fieldsets = (
         ("Branding", {"fields": ("site_name", "tagline")}),
         ("Contact", {"fields": ("contact_phone", "contact_email", "address")}),
@@ -13,7 +15,7 @@ class SiteSettingAdmin(SingletonModelAdmin):
             "Footer markup",
             {
                 "fields": ("footer_markup",),
-                "description": "Custom footer HTML/markup. Use for contact details, social links, or short notes.",
+                "description": "Custom footer HTML/markup edited in a syntax-highlighted code editor. Use for contact details, social links, or short notes.",
             },
         ),
         (
@@ -21,9 +23,9 @@ class SiteSettingAdmin(SingletonModelAdmin):
             {
                 "fields": ("opening_hours",),
                 "description": (
-                    "Store opening hours as JSON. Example everyday: "
-                    '{"mode":"everyday","everyday":{"open":"11:00","close":"23:00","closed":false}}. '
-                    'For day-wise use mode "daywise" and fill the "days" object.'
+                    "Pick 'Same hours every day' or set each weekday in the Visual editor, "
+                    "or switch to JSON code to edit the stored JSON directly. "
+                    'Use 24-hour times like "11:00".'
                 ),
             },
         ),

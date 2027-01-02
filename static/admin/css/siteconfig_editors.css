@@ -1,0 +1,101 @@
+/* Site settings admin editors (markup + visual/JSON opening hours). */
+.siteconfig-markup-editor .CodeMirror,
+.siteconfig-hours-editor .CodeMirror {
+  height: auto;
+  min-height: 120px;
+  max-height: 420px;
+  border: 1px solid var(--haircolor, #b4b4b4);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.siteconfig-hours-editor [hidden] {
+  display: none !important;
+}
+
+.sc-hours-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.sc-tab {
+  appearance: none;
+  border: 1px solid var(--haircolor, #b4b4b4);
+  border-radius: 4px 4px 0 0;
+  background: var(--body-bg, #fff);
+  color: var(--body-fg, #333);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sc-tab.is-active {
+  background: var(--selected-bg, #417690);
+  color: var(--selected-fg, #fff);
+  border-color: var(--selected-bg, #417690);
+}
+
+.sc-hours-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--body-quiet-color, #666);
+}
+
+.sc-hours-status.is-error {
+  color: #b32424;
+  font-weight: 600;
+}
+
+.sc-hours-mode {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.sc-hours-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--haircolor, #e2e2e2);
+  font-size: 13px;
+}
+
+.sc-hours-row > span {
+  min-width: 90px;
+  font-weight: 600;
+}
+
+.sc-time, .sc-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-time input[type="time"] {
+  padding: 4px 6px;
+  border: 1px solid var(--haircolor, #b4b4b4);
+  border-radius: 4px;
+  background: var(--body-bg, #fff);
+  color: var(--body-fg, #333);
+  font-size: 13px;
+}
+
+.sc-code-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.sc-code-hint {
+  font-size: 12px;
+  color: var(--body-quiet-color, #666);
+}
