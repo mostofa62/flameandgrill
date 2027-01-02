@@ -10,7 +10,7 @@ services:
       python manage.py collectstatic --noinput &&
       python manage.py migrate --noinput
     startCommand: bash start.sh
-    healthCheckPath: /
+    healthCheckPath: /health/
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.11
