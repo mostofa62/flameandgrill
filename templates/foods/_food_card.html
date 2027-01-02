@@ -11,6 +11,7 @@
     <p class="food-category">{{ food.category.name }}</p>
     <h3 class="food-name"><a href="{{ food.get_absolute_url }}">{{ food.name }}</a></h3>
     <p class="food-description">{{ food.description|truncatechars:90 }}</p>
+    {% if food.serving_note %}<p class="food-serving-note">{{ food.serving_note }}</p>{% endif %}
     <div class="food-card-footer">
       <span class="price">{{ currency }}{{ food.price|floatformat:2 }}</span>
       <form method="post" action="{% url 'foods:cart_add' food.pk %}">

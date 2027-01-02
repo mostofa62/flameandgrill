@@ -28,9 +28,10 @@ class CategoryAdmin(admin.ModelAdmin):
 class FoodAdmin(admin.ModelAdmin):
     list_display = ("thumb", "name", "category", "price", "is_available", "is_popular")
     list_filter = ("is_available", "is_popular", "category")
-    search_fields = ("name", "description")
+    search_fields = ("name", "description", "serving_note")
     list_display_links = ("name",)
     prepopulated_fields = {"slug": ("name",)}
+    fields = ("category", "name", "slug", "description", "serving_note", "price", "image", "prep_time_minutes", "is_available", "is_popular")
 
     @admin.display(description="Photo")
     def thumb(self, obj):
