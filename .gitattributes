@@ -1,2 +1,28 @@
-# Render's Linux containers execute start.sh; keep its line endings LF even on a Windows clone.
+# Windows -> GitHub -> Render: normalize all text to UTF-8 with LF line endings.
+# Without this, a CRLF in start.sh breaks bash on Linux, and locale-saved files can
+# carry non-UTF-8 bytes that crash Django's UTF-8 template loader on Render.
+* text=auto eol=lf
 *.sh text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.txt text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+*.example text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary

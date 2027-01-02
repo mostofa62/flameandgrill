@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}{{ food.name }} – {{ site_settings.site_name }}{% endblock %}
+{% block title %}{{ food.name }} â€“ {{ site_settings.site_name }}{% endblock %}
 
 {% block content %}
 <section class="dish-page">
@@ -17,7 +17,7 @@
     <p class="food-category"><a href="{{ food.category.get_absolute_url }}">{{ food.category.name }}</a></p>
     <h1>{{ food.name }}</h1>
     <p class="price price-large">{{ currency }}{{ food.price|floatformat:2 }}</p>
-    <p class="dish-meta">Ready in about {{ food.prep_time_minutes }} minutes{% if not food.is_available %} · currently unavailable{% endif %}</p>
+    <p class="dish-meta">Ready in about {{ food.prep_time_minutes }} minutes{% if not food.is_available %} Â· currently unavailable{% endif %}</p>
     <p class="dish-description">{{ food.description|default:"No description yet." }}</p>
     {% if food.serving_note %}<p class="dish-serving-note">{{ food.serving_note }}</p>{% endif %}
 

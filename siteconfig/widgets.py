@@ -26,7 +26,7 @@ class MarkupEditorWidget(forms.Textarea):
             "vendor/codemirror/addon/fold/foldcode.min.js",
             "vendor/codemirror/addon/fold/foldgutter.min.js",
             "vendor/codemirror/addon/fold/brace-fold.min.js",
-            "admin/js/siteconfig_editors.js",
+            "js/siteconfig_editors.js",
         )
 
     def get_context(self, name, value, attrs):
@@ -57,7 +57,7 @@ class OpeningHoursWidget(forms.Textarea):
             "vendor/codemirror/addon/fold/foldcode.min.js",
             "vendor/codemirror/addon/fold/foldgutter.min.js",
             "vendor/codemirror/addon/fold/brace-fold.min.js",
-            "admin/js/siteconfig_editors.js",
+            "js/siteconfig_editors.js",
         )
 
     def get_context(self, name, value, attrs):
